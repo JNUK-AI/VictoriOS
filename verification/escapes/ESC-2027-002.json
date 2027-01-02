@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-002",
+  "project": "victorios",
+  "observed_revision": "be1b396ff4797d2fd7ce7fe0608416753c06c7a5",
+  "vanguard_revision": "421a0549c8693259ba3c6b078629bd6363181f28",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "Translucent 3D triangles render after opaque geometry sorted back-to-front using premultiplied linear-over blending without writing depth.",
+  "actual_behaviour": "shadePixelSamples overwrote colour, depth, and pick ID for all positive-alpha fragments; RendererFacade::render never called buildSortedTranslucentBatch, which only attempted one split and recorded drawCount after splitting.",
+  "reproduction": "Submit two overlapping translucent triangles in opposite orders at be1b396; the closer triangle overwrites background colour and blocks farther layers in msaaDepth.",
+  "severity": "high",
+  "violated_obligation": "TEM-006-02",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-PROOF"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "fixed",
+  "disposition_rationale": "Added rasteriseTranslucentTriangleInBin16x16 with blendLinearOver and suppressed depth writes, updated RendererFacade::render to run opaque and sorted translucent passes, and fixed Translucency3D multi-pair splitting and pre-split drawCount.",
+  "correction_ref": "userspace/libs/temeraire/src/Raster3D.cpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/src/Raster3D.cpp",
+    "userspace/libs/temeraire/src/Translucency3D.cpp",
+    "userspace/libs/temeraire/include/temeraire/OrionFacade.hpp",
+    "userspace/libs/temeraire/verification/bmc/raster3d_bmc.cpp"
+  ]
+}

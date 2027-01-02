@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-008",
+  "project": "victorios",
+  "observed_revision": "be1b396ff4797d2fd7ce7fe0608416753c06c7a5",
+  "vanguard_revision": "421a0549c8693259ba3c6b078629bd6363181f28",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "Z3 SMT obligations verify non-tautological specification invariants, and commit reports distinguish specification checks from bounded C++23 verification.",
+  "actual_behaviour": "Temeraire SMT scripts contained function-scoped reflexive equalities and antecedent conjunct repetitions (plus five driver/library SMT scripts), while the commit report broadly described the library as formally verified.",
+  "reproduction": "Run check_smt_inline_tautologies across userspace/libs/temeraire/verification/smt/ at be1b396.",
+  "severity": "medium",
+  "violated_obligation": "TEM-009-02",
+  "primary_cause": "ESC-VACUITY",
+  "secondary_causes": [
+    "ESC-PROOF",
+    "ESC-ENFORCE"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "prevented",
+  "disposition_rationale": "Rewrote all five temeraire SMT scripts and fixed five surfaced repo SMT scripts, updated the commit report claims accurately, and enabled Vanguard SMT_INLINE_TAUTOLOGY (forbid_smt_inline_tautology = true).",
+  "correction_ref": "userspace/libs/temeraire/verification/smt/tile_backend_proof.py",
+  "verification_link": "vanguard.toml",
+  "evidence_refs": [
+    "userspace/libs/temeraire/verification/smt/foundation_proof.py",
+    "userspace/libs/temeraire/verification/smt/vector2d_proof.py",
+    "userspace/libs/temeraire/verification/smt/raster3d_proof.py",
+    "userspace/libs/temeraire/verification/smt/shading_proof.py",
+    "userspace/libs/temeraire/verification/smt/tile_backend_proof.py",
+    "docs/reports/commits/2027-01-02-temeraire-vector-graphics.md"
+  ]
+}

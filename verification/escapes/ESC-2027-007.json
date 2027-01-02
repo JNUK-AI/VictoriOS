@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-007",
+  "project": "victorios",
+  "observed_revision": "be1b396ff4797d2fd7ce7fe0608416753c06c7a5",
+  "vanguard_revision": "421a0549c8693259ba3c6b078629bd6363181f28",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "triangulateGlyphContours flattens quadratic Bezier segments using endX/endY and bridges interior hole contours before ear-clipping.",
+  "actual_behaviour": "flattenContourPoints ignored endX/endY and triangulateGlyphContours ear-clipped every contour independently, filling the inner hole of glyph 'O' with 4 triangles.",
+  "reproduction": "Call triangulateGlyphContours on makeBuiltinGlyph('O') at be1b396 and check triangle count (4 instead of 8) and hole centre coverage.",
+  "severity": "medium",
+  "violated_obligation": "TEM-003-04",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-MODEL"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "fixed",
+  "disposition_rationale": "Rewrote GlyphTriangulator.cpp with GlyphEarClipper performing quadratic Bezier flattening, even-odd hole classification, and Eberly rightmost-vertex hole bridging; verified 'O' yields 8 triangles, area 4240, and uncovered hole centre.",
+  "correction_ref": "userspace/libs/temeraire/src/GlyphTriangulator.cpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/src/GlyphTriangulator.cpp",
+    "userspace/libs/temeraire/verification/smt/vector2d_proof.py"
+  ]
+}

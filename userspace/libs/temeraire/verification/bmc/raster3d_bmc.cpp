@@ -22,7 +22,16 @@ int main()
     sub.mesh.vertices    = verts;
     sub.mesh.vertexCount = 3U;
     temeraire::Mat4 nm {};
+    sub.model.m[0] = 2.0F;
     assert(temeraire::validateMeshAndTransform(sub, &nm) == temeraire::Status::Ok);
+    assert(nm.m[0] == 0.5F);
+    temeraire::Vertex3D badVerts[3] {
+        { { __builtin_nanf(""), 0.0F, 1.0F } },
+        { { 1.0F, 0.0F, 1.0F } },
+        { { 0.0F, 1.0F, 1.0F } },
+    };
+    temeraire::DrawSubmission3D badSub { 1U, temeraire::Mat4::identity(), { badVerts, 3U }, { 0.0F, 1.0F } };
+    assert(temeraire::validateMeshAndTransform(badSub, &nm) == temeraire::Status::InvalidArgument);
 
     temeraire::ClipVertex3D c0 {};
     c0.clip = { -0.5F, -0.5F, 0.5F, 1.0F };
@@ -74,8 +83,16 @@ int main()
     overlayCfg.selectedEntityId = 7U;
     temeraire::applyEditorOverlayPass(target, overlayCfg);
     float inspDepth[16] {};
+    assert(temeraire::renderInspectionPass(temeraire::InspectionLayerView { nullptr, 1U, inspDepth, 16U }, target)
+        == temeraire::Status::InvalidArgument);
     assert(temeraire::renderInspectionPass(temeraire::InspectionLayerView { &tri, 1U, inspDepth, 16U }, target)
         == temeraire::Status::Ok);
+    temeraire::ScreenTriangle3D trTri = tri;
+    trTri.attrs[0].opacity            = 0.5F;
+    trTri.attrs[1].opacity            = 0.5F;
+    trTri.attrs[2].opacity            = 0.5F;
+    temeraire::rasteriseTranslucentTriangleInBin16x16(
+        trTri, temeraire::TileRect { 0U, 0U, 4U, 4U }, target, nullptr, nullptr);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

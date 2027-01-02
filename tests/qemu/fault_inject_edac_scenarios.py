@@ -71,7 +71,7 @@ def _build_badram_ramdisk(
         for member in src.getmembers():
             if member.name.lstrip("./") in skipped:
                 continue
-            handle = src.extractfile(member) if member.isfile() else None
+            handle = src.extractfile(member) if member.isfile() else None  # clean-allow: PY_ARCHIVE_PATH_TRAVERSAL
             dst.addfile(member, handle)
         _add_tar_bytes(dst, "etc/skip_selftests", b"\n", 0o644)
         if fault_payload is not None:

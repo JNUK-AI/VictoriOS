@@ -193,10 +193,25 @@ inline constexpr int32_t kMaxProcessPid = 0xFFFFFE;
 
 /// @brief Fixed-capacity POSIX process hierarchy, wait, and signal table.
 /// @satisfies VICTORIOS-SRV-POSIX-001-05
-class ProcessTable {
+class ProcessTable final {
 public:
     /// @brief Construct an uninitialized ProcessTable.
     constexpr ProcessTable() noexcept = default;
+
+    /// @brief Destroy the process table.
+    ~ProcessTable() noexcept = default;
+
+    /// @brief Disallow copy construction because client slot pointers reference internal storage.
+    ProcessTable(const ProcessTable&) = delete;
+
+    /// @brief Disallow copy assignment because client slot pointers reference internal storage.
+    ProcessTable& operator=(const ProcessTable&) = delete;
+
+    /// @brief Disallow move construction because client slot pointers reference internal storage.
+    ProcessTable(ProcessTable&&) = delete;
+
+    /// @brief Disallow move assignment because client slot pointers reference internal storage.
+    ProcessTable& operator=(ProcessTable&&) = delete;
 
     /// @brief Reset the table and create initial Process Identifier (PID) 1 with standard IO.
     /// @return Root process identifier 1.

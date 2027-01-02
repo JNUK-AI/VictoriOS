@@ -191,6 +191,25 @@ package TemeraireVerification {
         }
     }
 
+    verification def VerifyTem00205 {
+        doc /* Verify 64-bit half-float surface reads and writes across 8-byte-aligned segments. */
+        @VerificationTrace {
+            requirementId = "TEM-002-05";
+            parentRequirementId = "TEM-002";
+            subsystem = "temeraire";
+            status = "verified";
+            targetPhase = "Phase 3";
+            component = "userspace/libs/temeraire/include/temeraire/MultiRegionSurface.hpp";
+            smtProof = "userspace/libs/temeraire/verification/smt/foundation_proof.py";
+            bmcProof = "userspace/libs/temeraire/verification/bmc/foundation_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "userspace/libs/temeraire/tests/TemeraireTest.cpp";
+        }
+        objective {
+            verify requirement req : HalfFloatSurfaceAccessReq;
+        }
+    }
+
     verification def VerifyTem003 {
         doc /* Parent trace for TEM-003 bounded vector paths, strokes, glyphs, and triangulation. */
         @VerificationTrace {

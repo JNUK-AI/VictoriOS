@@ -242,6 +242,9 @@ constexpr bool checkUnveilAccess(
     if (!tbl.locked) {
         return true;
     }
+    if (tbl.count > kMaxUnveilEntries) {
+        return false;
+    }
     size_t bestLen     = 0U;
     uint8_t bestRights = 0U;
     bool found         = false;

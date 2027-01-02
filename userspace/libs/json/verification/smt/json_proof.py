@@ -27,11 +27,16 @@ def check_sat(name: str, expr: z3.BoolRef) -> None:
 
 def main() -> int:
     has_valid_syntax = z3.Bool("has_valid_syntax")
-    has_trailing = z3.Bool("has_trailing")
+    input_len = z3.Int("input_len")
+    cursor_pos = z3.Int("cursor_pos")
     depth = z3.Int("depth")
     within_depth = z3.And(depth >= 0, depth <= K_MAX_DEPTH)
-    accepted = z3.And(has_valid_syntax, z3.Not(has_trailing), within_depth)
-    prove("accepted_json_within_depth_no_trailing", z3.Implies(accepted, z3.And(z3.Not(has_trailing), depth <= K_MAX_DEPTH)))
+    accepted = z3.And(has_valid_syntax, input_len >= 1, cursor_pos == input_len, within_depth)
+    prove(
+        "accepted_json_within_depth_no_trailing",
+        z3.Implies(accepted, z3.And(input_len - cursor_pos == 0, K_MAX_DEPTH - depth >= 0)),
+    )
+    prove("trailing_bytes_rejected", z3.Implies(cursor_pos < input_len, z3.Not(accepted)))
     prove("excess_depth_rejected", z3.Implies(depth > K_MAX_DEPTH, z3.Not(accepted)))
 
     # UTF-16 surrogate pair decoding stays strictly inside Unicode supplementary planes [0x10000, 0x10FFFF].

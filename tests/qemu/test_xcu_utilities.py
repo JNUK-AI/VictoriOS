@@ -173,7 +173,7 @@ def _build_interactive_ramdisk(src_tar: pathlib.Path, dst_tar: pathlib.Path) -> 
         for member in zin.getmembers():
             if member.name.lstrip("./") in SKIPPED_RAMDISK_ENTRIES:
                 continue
-            payload = zin.extractfile(member) if member.isfile() else None
+            payload = zin.extractfile(member) if member.isfile() else None  # clean-allow: PY_ARCHIVE_PATH_TRAVERSAL
             zout.addfile(member, payload)
         _add_tar_entry(zout, "etc/init.sh", INIT_SCRIPT, 0o755)
         _add_tar_entry(zout, "etc/interactive", b"\n", 0o644)

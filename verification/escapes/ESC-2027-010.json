@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-010",
+  "project": "victorios",
+  "observed_revision": "be1b396ff4797d2fd7ce7fe0608416753c06c7a5",
+  "vanguard_revision": "421a0549c8693259ba3c6b078629bd6363181f28",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "Public sumSegments and sumCommitSegments validate segmentCount against [1, kMaxSurfaceSegments] before indexing fixed segment arrays.",
+  "actual_behaviour": "Direct calls to sumSegments or sumCommitSegments with segmentCount > kMaxSurfaceSegments looped out of bounds before any caller check.",
+  "reproduction": "Set segmentCount = 999U and call MultiRegionSurface::sumSegments or sumCommitSegments directly at be1b396.",
+  "severity": "medium",
+  "violated_obligation": "TEM-002-01",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-PROOF"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "prevented",
+  "disposition_rationale": "Added up-front segmentCount and format/colour-space bpp guards in both MultiRegionSurface::sumSegments and sumCommitSegments, plus q.count and tbl.count guards surfaced in TileExecutor.hpp and UnveilTable.hpp. Vanguard rule MISRA-M23-049 (forbid_unchecked_member_array_loop = true) is now enabled in vanguard.toml.",
+  "correction_ref": "userspace/libs/temeraire/include/temeraire/MultiRegionSurface.hpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/include/temeraire/MultiRegionSurface.hpp",
+    "userspace/libs/temeraire/include/temeraire/DreadnoughtBridge.hpp",
+    "userspace/libs/temeraire/include/temeraire/TileExecutor.hpp",
+    "include/victorios/fs/UnveilTable.hpp",
+    "userspace/libs/temeraire/verification/bmc/foundation_bmc.cpp",
+    "userspace/libs/temeraire/verification/bmc/facade_bmc.cpp",
+    "tests/host/UnveilTableTest.cpp",
+    "vanguard.toml"
+  ]
+}

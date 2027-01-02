@@ -176,7 +176,7 @@ def _run_eth1_pass(build_dir: pathlib.Path, use_kvm: bool = False, smp_count: in
             for member in zin.getmembers():
                 if member.name.lstrip("./") in skipped:
                     continue
-                zout.addfile(member, zin.extractfile(member) if member.isfile() else None)
+                zout.addfile(member, zin.extractfile(member) if member.isfile() else None)  # clean-allow: PY_ARCHIVE_PATH_TRAVERSAL
             _add_tar_entry(zout, "etc/skip_selftests", b"\n", 0o644)
             _add_tar_entry(zout, "etc/net_port", b"eth1\n", 0o644)
             _add_tar_entry(zout, "etc/init.sh", b'echo "[MULTI-NIC] eth1 ready"\n', 0o755)

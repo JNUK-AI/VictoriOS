@@ -196,7 +196,7 @@ def _build_failover_ramdisk(src_tar: pathlib.Path, dst_tar: pathlib.Path) -> Non
         for member in zin.getmembers():
             if member.name.lstrip("./") in skipped:
                 continue
-            payload = zin.extractfile(member) if member.isfile() else None
+            payload = zin.extractfile(member) if member.isfile() else None  # clean-allow: PY_ARCHIVE_PATH_TRAVERSAL
             zout.addfile(member, payload)
         _add_tar_entry(zout, "etc/skip_selftests", b"\n", 0o644)
         _add_tar_entry(zout, "etc/edac_fault_inject", b"scrub\n", 0o644)

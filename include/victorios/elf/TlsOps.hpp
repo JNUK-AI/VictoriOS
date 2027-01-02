@@ -145,6 +145,7 @@ public:
     static constexpr TlsError alignedModuleSize(const TlsSegmentInfo& module, uint64_t& outSize) noexcept
     {
         outSize = 0ULL;
+        // clean-allow: MISRA-M23-047
         if (!module.present || (module.memsz == 0ULL))
             return TlsError::Ok;
         if ((module.align != 0ULL) && ((module.align & (module.align - 1ULL)) != 0ULL))
@@ -251,6 +252,7 @@ private:
     static constexpr TlsError appendStaticModule(
         const TlsSegmentInfo& mod, uint64_t& cursor, uint64_t& maxAlign, uint64_t& outOffset) noexcept
     {
+        // clean-allow: MISRA-M23-047
         if (!mod.present || (mod.memsz == 0ULL))
             return TlsError::Ok;
         if ((mod.align != 0ULL) && ((mod.align & (mod.align - 1ULL)) != 0ULL))

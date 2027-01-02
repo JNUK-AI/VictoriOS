@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-001",
+  "project": "victorios",
+  "observed_revision": "be1b396ff4797d2fd7ce7fe0608416753c06c7a5",
+  "vanguard_revision": "421a0549c8693259ba3c6b078629bd6363181f28",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "initialiseOpenClTileBackend retains real OpenCL 1.2 handles and executeOpenClWithFallback dispatches temeraire_shade_tile2d with CPU fallback only on error or absence.",
+  "actual_behaviour": "initialiseOpenClTileBackend only probed the loader and incremented counters while executeOpenClWithFallback always called CPU executeSolidBlendTiles; tests simulated probe success without executing any kernel.",
+  "reproduction": "Inspect OpenClTileBackend.cpp at be1b396: liveHandles jumped to 7 with null runtimeHandle and executeOpenClWithFallback called executeSolidBlendTiles unconditionally.",
+  "severity": "high",
+  "violated_obligation": "TEM-009-03",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-MODEL",
+    "ESC-PROOF"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "prevented",
+  "disposition_rationale": "OpenClTileBackend.cpp now owns a bounded pool of OpenClTileRuntime instances holding all seven OpenCL 1.2 resources and dispatches temeraire_shade_tile2d with deterministic rollback and CPU fallback; verified via MockOpenClRuntime and libtemeraire_mock_opencl ICD tests. Vanguard rule MISRA-M23-048 (forbid_simulated_probe_bypass = true) is now enabled in vanguard.toml.",
+  "correction_ref": "userspace/libs/temeraire/src/OpenClTileBackend.cpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/include/temeraire/TileExecutor.hpp",
+    "userspace/libs/temeraire/src/OpenClTileBackend.cpp",
+    "userspace/libs/temeraire/tests/MockOpenClRuntime.hpp",
+    "userspace/libs/temeraire/tests/MockOpenClIcd.cpp",
+    "vanguard.toml"
+  ]
+}

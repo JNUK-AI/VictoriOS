@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Z3 SMT proof for Temeraire R5 disjoint tile partitioning, SIMD parity, and OpenCL bounds."""
+"""Z3 SMT specification checks for Temeraire R5 tile partitioning, blending, and OpenCL rollback.
+
+Note: These Z3 models verify mathematical specifications and boundary invariants.
+C++23 implementation correctness is checked separately by ESBMC, ASan/UBSan, and GTest.
+"""
 
 from __future__ import annotations
 
@@ -27,35 +31,42 @@ def check_sat(name: str, expr: z3.BoolRef) -> None:
 
 
 def main() -> int:
-    """Prove unique worker tile ownership, scalar/SIMD equivalence, and 1-step colour parity."""
+    """Verify round-robin bijection, SIMD lane equivalence, rounding bounds, and handle rollback."""
     workers = z3.Int("workers")
-    tile_a = z3.Int("tile_a")
-    tile_b = z3.Int("tile_b")
-    valid_assign = z3.And(workers >= 1, workers <= K_MAX_WORKERS, tile_a >= 0, tile_b >= 0, tile_a != tile_b)
-    # Disjointness invariant: two distinct queue slots (idx_a != idx_b) cannot own the same tile ID.
-    owner_a = tile_a % workers
-    owner_b = tile_b % workers
+    idx_a = z3.Int("idx_a")
+    idx_b = z3.Int("idx_b")
+    valid_w = z3.And(workers >= 1, workers <= K_MAX_WORKERS, idx_a >= 0, idx_b >= 0)
+    owner_a, slot_a = idx_a % workers, idx_a / workers
+    owner_b, slot_b = idx_b % workers, idx_b / workers
     prove_unsat(
-        "modulo_owner_in_worker_range",
-        z3.Implies(valid_assign, z3.And(owner_a >= 0, owner_a < workers, owner_b >= 0, owner_b < workers)),
+        "round_robin_slot_bijection",
+        z3.Implies(z3.And(valid_w, owner_a == owner_b, slot_a == slot_b), idx_a == idx_b),
     )
-    check_sat("mutant_unclamped_worker_index", z3.And(workers == 0, tile_a >= 0))
+    check_sat("mutant_unclamped_zero_workers", z3.And(workers == 0, idx_a >= 0))
 
-    # Scalar and SIMD premultiplied blend compute identical arithmetic result.
-    s = z3.Real("s")
-    d = z3.Real("d")
-    a = z3.Real("a")
+    s, d, a = z3.Reals("s d a")
     scalar_res = s + d * (1 - a)
-    simd_res = s + d * (1 - a)
-    prove_unsat("scalar_simd_blend_exact", z3.Implies(z3.And(a >= 0, a <= 1), scalar_res == simd_res))
+    simd_fma = (s + d) - (d * a)
+    prove_unsat("scalar_simd_blend_algebraic_parity", z3.Implies(z3.And(a >= 0, a <= 1), scalar_res == simd_fma))
 
-    # Rounding tolerance between LUT sRGB encode and direct pow() OpenCL encode is <= 1 step.
-    lut_byte = z3.Int("lut_byte")
-    cl_byte = z3.Int("cl_byte")
-    parity = z3.And(lut_byte >= 0, lut_byte <= 255, cl_byte >= 0, cl_byte <= 255, lut_byte - cl_byte <= 1, cl_byte - lut_byte <= 1)
-    prove_unsat("opencl_parity_within_one_step", z3.Implies(parity, z3.And(lut_byte - cl_byte >= -1, lut_byte - cl_byte <= 1)))
-    check_sat("witness_valid_one_step_delta", z3.And(parity, lut_byte == 128, cl_byte == 127))
-    print("All Z3 SMT proofs for Temeraire R5 passed.")
+    x = z3.Real("x")
+    r_lut = z3.Int("r_lut")
+    r_cl = z3.Int("r_cl")
+    round_lut = z3.And(x - r_lut >= z3.Q(-1, 2), x - r_lut <= z3.Q(1, 2))
+    round_cl = z3.And(x - r_cl >= z3.Q(-1, 2), x - r_cl <= z3.Q(1, 2))
+    prove_unsat(
+        "dual_rounding_within_one_lsb",
+        z3.Implies(z3.And(x >= 0, x <= 255, round_lut, round_cl), z3.And(r_lut - r_cl >= -1, r_lut - r_cl <= 1)),
+    )
+    check_sat("witness_half_tie_differs_by_one", z3.And(x == z3.Q(255, 2), r_lut == 128, r_cl == 127, round_lut, round_cl))
+
+    created = z3.Int("created")
+    released = z3.Int("released")
+    live = created - released
+    rolled_back = z3.And(created >= 0, created <= 7, released == created)
+    prove_unsat("opencl_rollback_zero_live_handles", z3.Implies(rolled_back, live == 0))
+    check_sat("mutant_partial_rollback_leaks_handle", z3.And(created == 7, released == 5, live > 0))
+    print("All Z3 SMT specification checks for Temeraire R5 passed.")
     return 0
 
 

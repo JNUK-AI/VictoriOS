@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-005",
+  "project": "victorios",
+  "observed_revision": "be1b396ff4797d2fd7ce7fe0608416753c06c7a5",
+  "vanguard_revision": "421a0549c8693259ba3c6b078629bd6363181f28",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "Copying or moving a CommandList2D rebinds every DrawCommand2D::edges pointer to the destination object's own m_edgePool.",
+  "actual_behaviour": "Implicit copy and move operations left DrawCommand2D::edges pointing into the source m_edgePool, creating stale or dangling pointers after source reset or destruction.",
+  "reproduction": "Copy a populated CommandList2D, call reset() on the source or destroy it, then render the copy at be1b396.",
+  "severity": "medium",
+  "violated_obligation": "TEM-004-01",
+  "primary_cause": "ESC-ENFORCE",
+  "secondary_causes": [
+    "ESC-TEST"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "prevented",
+  "disposition_rationale": "Implemented explicit Rule-of-Five special members with copyFromAndRebind in CommandList2D, fixed ProcessTable deletion, and enabled Vanguard MISRA-M23-046 (forbid_self_referential_implicit_copy = true).",
+  "correction_ref": "userspace/libs/temeraire/include/temeraire/CommandList2D.hpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/include/temeraire/CommandList2D.hpp",
+    "include/victorios/sys/ProcessTable.hpp",
+    "userspace/libs/temeraire/verification/bmc/vector2d_bmc.cpp",
+    "vanguard.toml"
+  ]
+}

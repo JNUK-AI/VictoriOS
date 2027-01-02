@@ -54,6 +54,12 @@ TEST(UnveilTableTest, CanonicalisesPathsAndEnforcesLockedSubtrees)
     };
     EXPECT_TRUE(victorios::fs::checkUnveilPathChain(tbl, okChain, readOnly));
     EXPECT_FALSE(victorios::fs::checkUnveilPathChain(tbl, badChain, readOnly));
+
+    // Malformed count exceeding fixed capacity must fail closed instead of reading out of bounds.
+    victorios::fs::UnveilTable badTbl = tbl;
+    badTbl.count                      = victorios::fs::kMaxUnveilEntries + 1U;
+    EXPECT_FALSE(victorios::fs::checkUnveilAccess(
+        badTbl, victorios::types::StringView("/usr/share/os_spec.json", 23U), readOnly, 0U));
 }
 
 } // namespace

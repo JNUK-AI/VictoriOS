@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-006",
+  "project": "victorios",
+  "observed_revision": "be1b396ff4797d2fd7ce7fe0608416753c06c7a5",
+  "vanguard_revision": "421a0549c8693259ba3c6b078629bd6363181f28",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "validateFrameCommit rejects zero, short, or misaligned pitch and out-of-bounds damage rectangles; buildAtomicFrameCommit rejects mismatched damage and surface dimensions.",
+  "actual_behaviour": "validateFrameCommit accepted a 4x4 commit with pitchBytes == 0 and a 4-byte segment, ignored damage rectangle bounds, and buildAtomicFrameCommit omitted damage dimension checks.",
+  "reproduction": "Call validateFrameCommit on a 4x4 commit with pitchBytes == 0 or damage rect 64x64 at be1b396.",
+  "severity": "medium",
+  "violated_obligation": "TEM-010-01",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-PROOF"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "fixed",
+  "disposition_rationale": "Added bytesPerPixelForColourSpace, validateCommitDamage, pitch/alignment/capacity checks in validateFrameCommit, and dimension equality check in buildAtomicFrameCommit, covered by GTest and ESBMC.",
+  "correction_ref": "userspace/libs/temeraire/include/temeraire/DreadnoughtBridge.hpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/include/temeraire/DreadnoughtBridge.hpp",
+    "userspace/libs/temeraire/verification/bmc/facade_bmc.cpp"
+  ]
+}

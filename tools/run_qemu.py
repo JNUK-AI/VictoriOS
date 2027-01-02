@@ -62,7 +62,7 @@ def patch_ramdisk(
                 continue
             if interactive and norm == "etc/init.sh":
                 continue
-            payload = zin.extractfile(member) if member.isfile() else None
+            payload = zin.extractfile(member) if member.isfile() else None  # clean-allow: PY_ARCHIVE_PATH_TRAVERSAL
             zout.addfile(member, payload)
 
         if interactive:

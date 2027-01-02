@@ -30,6 +30,20 @@ int main()
     assert(commit.colourSpace == temeraire::ColourSpaceTag::Linear10);
     assert(commit.segmentCount == 1U);
 
+    temeraire::FrameCommit2D badCommit {};
+    badCommit.segmentCount = 999U;
+    uint64_t ignoredBytes  = 0ULL;
+    assert(temeraire::sumCommitSegments(badCommit, ignoredBytes) == temeraire::Status::OutOfBounds);
+    badCommit.width                 = 4U;
+    badCommit.height                = 4U;
+    badCommit.pitchBytes            = 0U;
+    badCommit.segmentCount          = 1U;
+    badCommit.segments[0].sizeBytes = 64U;
+    assert(temeraire::validateFrameCommit(badCommit) == temeraire::Status::InvalidArgument);
+    temeraire::DamageTracker mismatchDmg {};
+    assert(mismatchDmg.reset(8U, 8U) == temeraire::Status::Ok);
+    assert(temeraire::buildAtomicFrameCommit(surf, mismatchDmg, 2U, badCommit) == temeraire::Status::InvalidArgument);
+
     temeraire::RendererFacade renderer {};
     const uint32_t badReq = (__VERIFIER_nondet_uint() % 5U) + 3U;
     if ((badReq != 4U) && (badReq != 8U)) {

@@ -44,6 +44,28 @@ int main()
     assert(temeraire::readSurfacePixelWord(surf, 1U, 1U, &outWord) == temeraire::Status::Ok);
     assert(outWord == 0xFF112233U);
 
+    uint8_t hdrBuf[128] {};
+    temeraire::MultiRegionSurface hdrSurf {};
+    hdrSurf.width                 = 4U;
+    hdrSurf.height                = 4U;
+    hdrSurf.pitchBytes            = 32U;
+    hdrSurf.format                = temeraire::PixelFormat::Rgba16Float;
+    hdrSurf.segmentCount          = 1U;
+    hdrSurf.segments[0].data      = hdrBuf;
+    hdrSurf.segments[0].sizeBytes = sizeof(hdrBuf);
+    assert(temeraire::validateSurfaceLayout(hdrSurf) == temeraire::Status::Ok);
+    const uint64_t hdrVal = temeraire::encodeLinearToRgba16Float(temeraire::LinearRgba { 2.0F, 0.5F, 0.25F, 1.0F });
+    assert(temeraire::writeSurfacePixel64(hdrSurf, 2U, 1U, hdrVal) == temeraire::Status::Ok);
+    uint64_t hdrOut = 0ULL;
+    assert(temeraire::readSurfacePixel64(hdrSurf, 2U, 1U, &hdrOut) == temeraire::Status::Ok);
+    assert(hdrOut == hdrVal);
+    assert(temeraire::readSurfacePixelWord(hdrSurf, 0U, 0U, &outWord) == temeraire::Status::InvalidArgument);
+
+    temeraire::MultiRegionSurface badSegs {};
+    badSegs.segmentCount = 999U;
+    uint64_t ignoredSum  = 0ULL;
+    assert(badSegs.sumSegments(ignoredSum) == temeraire::Status::OutOfBounds);
+
     temeraire::DamageTracker dmg {};
     assert(dmg.reset(64U, 64U) == temeraire::Status::Ok);
     dmg.markTileDirty(0U, 0U);

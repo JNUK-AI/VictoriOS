@@ -61,6 +61,58 @@ struct Rgba8 final {
     return value;
 }
 
+/// @brief Return bytes per pixel for a supported `PixelFormat`, or zero when invalid.
+/// @param format Surface pixel format enum value.
+/// @return `4U` for packed `32`-bit formats, `8U` for `Rgba16Float`, or `0U` when invalid.
+/// @satisfies TEM-001-03
+[[nodiscard]] constexpr uint32_t bytesPerPixel(PixelFormat format) noexcept
+{
+    switch (format) {
+    case PixelFormat::Rgba8Srgb:
+    case PixelFormat::Rgbx32Srgb:
+    case PixelFormat::Bgrx32Srgb:
+    case PixelFormat::Rgba8Linear:
+    case PixelFormat::Rgb10A2Linear:
+        return 4U;
+    case PixelFormat::Rgba16Float:
+        return 8U;
+    default:
+        return 0U;
+    }
+}
+
+/// @brief Convert one IEEE-754 single-precision float into a finite binary16 bit pattern.
+/// @param value Input single-precision floating-point value.
+/// @return Encoded `16`-bit half-float (`0x0000U` for `NaN`, clamped finite max for overflow or infinity).
+/// @satisfies TEM-001-03
+[[nodiscard]] inline uint16_t floatToHalf(float value) noexcept
+{
+    const uint32_t bits { __builtin_bit_cast(uint32_t, value) };
+    const uint32_t sign { (bits >> 16U) & 0x8000U };
+    const uint32_t exp { (bits >> 23U) & 0xFFU };
+    const uint32_t mant { bits & 0x7FFFFFU };
+    if ((exp == 0xFFU) && (mant != 0U)) {
+        return 0x0000U;
+    }
+    if (exp >= 143U) {
+        return static_cast<uint16_t>(sign | 0x7BFFU);
+    }
+    if (exp >= 113U) {
+        const uint32_t halfExp { (exp - 112U) << 10U };
+        const uint32_t halfMant { mant >> 13U };
+        const uint32_t rem { mant & 0x1FFFU };
+        const uint32_t roundBit { ((rem > 0x1000U) || ((rem == 0x1000U) && ((halfMant & 1U) != 0U))) ? 1U : 0U };
+        const uint32_t packed { halfExp + halfMant + roundBit };
+        return static_cast<uint16_t>(sign | ((packed >= 0x7C00U) ? 0x7BFFU : packed));
+    }
+    if (exp < 103U) {
+        return static_cast<uint16_t>(sign);
+    }
+    const uint32_t shift { 126U - exp };
+    const uint32_t subMant { (mant | 0x800000U) >> shift };
+    return static_cast<uint16_t>(sign | subMant);
+}
+
 /// @brief Convert one IEEE-754 binary16 value into a finite single-precision float.
 /// @param bits Raw `16`-bit half-float bit pattern.
 /// @return Decoded float (returns `0.0F` for `NaN` or infinity).
@@ -188,10 +240,16 @@ struct Rgba8 final {
 /// @satisfies TEM-001-04
 [[nodiscard]] Rgba8 encodeLinearToRgba8(const LinearRgba& colour) noexcept;
 
+/// @brief Encode one linear pixel into packed `64`-bit IEEE-754 binary16 `RGBA16F` format.
+/// @param colour Linear-light pixel (preserves finite high-dynamic-range colour channels; clamps alpha to `[0, 1]`).
+/// @return Packed `64`-bit `RGBA16F` value (`R`/`G` in low `32` bits, `B`/`A` in high `32` bits).
+/// @satisfies TEM-001-04
+[[nodiscard]] uint64_t encodeLinearToRgba16Float(const LinearRgba& colour) noexcept;
+
 /// @brief Encode one linear pixel into the requested `32`-bit packed `PixelFormat`.
 /// @param colour Linear-light pixel.
 /// @param format Destination pixel format.
-/// @return Packed `32`-bit word matching `format`.
+/// @return Packed `32`-bit word matching `format` (low `32` bits for `Rgba16Float`).
 /// @satisfies TEM-001-04
 [[nodiscard]] uint32_t encodeLinearToFormat(const LinearRgba& colour, PixelFormat format) noexcept;
 

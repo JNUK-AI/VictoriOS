@@ -17,15 +17,21 @@
 #include "temeraire/RenderTarget.hpp"
 #include "temeraire/TileExecutor.hpp"
 
+#include "MockOpenClRuntime.hpp"
+
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <dlfcn.h>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <limits>
 #include <string>
 #include <sys/resource.h>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -207,7 +213,41 @@ TEST(TemeraireR2, PathsStrokesGlyphsAndTriangulation)
     temeraire::PlanarGlyphTriangle tris[32] {};
     size_t triCount = 0U;
     EXPECT_EQ(temeraire::triangulateGlyphContours(gO, tris, 32U, &triCount), temeraire::Status::Ok);
-    EXPECT_EQ(triCount, 4U);
+    EXPECT_EQ(triCount, 8U);
+    float totalArea      = 0.0F;
+    bool holeCentreHit   = false;
+    const auto triArea2x = [](const temeraire::PlanarGlyphTriangle& t) {
+        return std::fabs(((t.b.x - t.a.x) * (t.c.y - t.a.y)) - ((t.b.y - t.a.y) * (t.c.x - t.a.x)));
+    };
+    const auto insideTri = [](const temeraire::Vec2& p, const temeraire::PlanarGlyphTriangle& t) {
+        const auto s = [](const temeraire::Vec2& u, const temeraire::Vec2& v, const temeraire::Vec2& w) {
+            return ((v.x - u.x) * (w.y - u.y)) - ((v.y - u.y) * (w.x - u.x));
+        };
+        return (s(t.a, t.b, p) >= 0.0F) && (s(t.b, t.c, p) >= 0.0F) && (s(t.c, t.a, p) >= 0.0F);
+    };
+    for (size_t i = 0U; i < triCount; ++i) {
+        totalArea += 0.5F * triArea2x(tris[i]);
+        if (insideTri({ 33.0F, 50.0F }, tris[i])) {
+            holeCentreHit = true;
+        }
+    }
+    EXPECT_NEAR(totalArea, 4240.0F, 1.0F);
+    EXPECT_FALSE(holeCentreHit);
+
+    temeraire::GlyphOutline curved {};
+    curved.contourCount          = 1U;
+    curved.contours[0].count     = 3U;
+    curved.contours[0].points[0] = { 0.0F, 0.0F, -1.0F, 0.0F };
+    curved.contours[0].points[1] = { 25.0F, 60.0F, 50.0F, 0.0F };
+    curved.contours[0].points[2] = { 50.0F, 0.0F, -1.0F, 0.0F };
+    size_t curvedCount           = 0U;
+    EXPECT_EQ(temeraire::triangulateGlyphContours(curved, tris, 32U, &curvedCount), temeraire::Status::Ok);
+    EXPECT_GT(curvedCount, 1U);
+    float maxCurvedY = 0.0F;
+    for (size_t i = 0U; i < curvedCount; ++i) {
+        maxCurvedY = std::max({ maxCurvedY, tris[i].a.y, tris[i].b.y, tris[i].c.y });
+    }
+    EXPECT_GT(maxCurvedY, 20.0F);
     temeraire::Path2D textPath {};
     EXPECT_EQ(temeraire::layoutTextRunToPath("TEM", { 10.0F, 100.0F }, 32.0F, textPath), temeraire::Status::Ok);
     EXPECT_GT(textPath.edgeCount(), 0U);
@@ -395,6 +435,9 @@ TEST(TemeraireR5, DisjointPartitionSimdParityOpenClFallbackAndKernelPresence)
     temeraire::TilePartition part {};
     EXPECT_EQ(temeraire::partitionDirtyTiles(dmg, 16U, part), temeraire::Status::Ok);
     EXPECT_TRUE(temeraire::verifyPartitionDisjoint(part));
+    temeraire::TilePartition badPart = part;
+    badPart.queues[0].count          = temeraire::kMaxTileCount + 1U;
+    EXPECT_FALSE(temeraire::verifyPartitionDisjoint(badPart));
 
     OwnedTarget a;
     OwnedTarget b;
@@ -541,14 +584,27 @@ TEST(TemeraireR1, CoverageEdgesColourFormatsAndTargetBlit)
     EXPECT_NEAR(temeraire::srgbChannelToLinear(0.02F), 0.02F / 12.92F, 1.0e-5F);
 
     const temeraire::LinearRgba sample { 0.2F, 0.5F, 0.8F, 0.9F };
-    const temeraire::PixelFormat fmts[5] {
+    const temeraire::PixelFormat fmts[6] {
         temeraire::PixelFormat::Rgba8Srgb,
         temeraire::PixelFormat::Rgbx32Srgb,
         temeraire::PixelFormat::Bgrx32Srgb,
         temeraire::PixelFormat::Rgba8Linear,
         temeraire::PixelFormat::Rgb10A2Linear,
+        temeraire::PixelFormat::Rgba16Float,
     };
     for (const temeraire::PixelFormat fmt : fmts) {
+        if (fmt == temeraire::PixelFormat::Rgba16Float) {
+            const temeraire::LinearRgba hdr { 2.5F, 0.5F, 0.25F, 0.75F };
+            const uint64_t word64 = temeraire::encodeLinearToRgba16Float(hdr);
+            const temeraire::LinearRgba dec
+                = temeraire::decodePixelToLinear(static_cast<uint32_t>(word64 & 0xFFFFFFFFULL),
+                    temeraire::PixelFormat::Rgba16Float, static_cast<uint32_t>(word64 >> 32U));
+            EXPECT_NEAR(dec.r, hdr.r, 0.01F);
+            EXPECT_NEAR(dec.g, hdr.g, 0.01F);
+            EXPECT_NEAR(dec.b, hdr.b, 0.01F);
+            EXPECT_NEAR(dec.a, hdr.a, 0.01F);
+            continue;
+        }
         const uint32_t word             = temeraire::encodeLinearToFormat(sample, fmt);
         const temeraire::LinearRgba dec = temeraire::decodePixelToLinear(word, fmt);
         EXPECT_NEAR(dec.r, sample.r, 0.02F);
@@ -819,25 +875,103 @@ TEST(TemeraireR4, CoverageShadowsSsaoEnvironmentAndWeather)
 
 TEST(TemeraireR5, CoverageOpenClRollbackStagesAndDiagnostics)
 {
+    auto& mock = temeraire::test::mockOpenClState();
+    mock.reset();
+    const temeraire::OpenClFaultHooks injected { false, false, false, &temeraire::test::mockApiTable() };
+
     temeraire::OpenClBackendState st {};
-    EXPECT_EQ(temeraire::initialiseOpenClTileBackend(st, nullptr, { false, true, false, true }), temeraire::Status::Ok);
+    EXPECT_EQ(
+        temeraire::initialiseOpenClTileBackend(st, nullptr, { false, true, false, &temeraire::test::mockApiTable() }),
+        temeraire::Status::Ok);
     EXPECT_TRUE(st.fellBackToCpu);
     EXPECT_EQ(st.liveHandles, 0U);
     EXPECT_EQ(st.releasedHandles, 3U);
+    EXPECT_EQ(mock.liveObjects(), 0U);
 
-    EXPECT_EQ(temeraire::initialiseOpenClTileBackend(st, nullptr, { false, false, true, true }), temeraire::Status::Ok);
+    EXPECT_EQ(
+        temeraire::initialiseOpenClTileBackend(st, nullptr, { false, false, true, &temeraire::test::mockApiTable() }),
+        temeraire::Status::Ok);
     EXPECT_TRUE(st.fellBackToCpu);
     EXPECT_EQ(st.liveHandles, 0U);
     EXPECT_EQ(st.releasedHandles, 8U);
+    EXPECT_EQ(mock.liveObjects(), 0U);
 
-    EXPECT_EQ(
-        temeraire::initialiseOpenClTileBackend(st, nullptr, { false, false, false, true }), temeraire::Status::Ok);
+    mock.failAllocAfter = 1;
+    EXPECT_EQ(temeraire::initialiseOpenClTileBackend(st, nullptr, injected), temeraire::Status::Ok);
+    EXPECT_TRUE(st.fellBackToCpu);
+    EXPECT_EQ(st.liveHandles, 0U);
+    EXPECT_EQ(mock.liveObjects(), 0U);
+    mock.failAllocAfter = -1;
+
+    EXPECT_EQ(temeraire::initialiseOpenClTileBackend(st, nullptr, injected), temeraire::Status::Ok);
     EXPECT_FALSE(st.fellBackToCpu);
     EXPECT_EQ(st.activeBackend, temeraire::BackendKind::OpenClAccelerator);
     EXPECT_EQ(st.liveHandles, 7U);
+    EXPECT_TRUE(mock.lastProgramHadAllKernels);
+
+    OwnedTarget gpuTarget;
+    OwnedTarget cpuTarget;
+    ASSERT_TRUE(gpuTarget.init(128U, 128U, 1U));
+    ASSERT_TRUE(cpuTarget.init(128U, 128U, 1U));
+    gpuTarget.target.clear({ 0.2F, 0.4F, 0.6F, 1.0F });
+    cpuTarget.target.clear({ 0.2F, 0.4F, 0.6F, 1.0F });
+    temeraire::DamageTracker dmg {};
+    ASSERT_EQ(dmg.reset(128U, 128U), temeraire::Status::Ok);
+    dmg.markTileDirty(0U, 0U);
+    dmg.markTileDirty(1U, 1U);
+    temeraire::TilePartition part {};
+    ASSERT_EQ(temeraire::partitionDirtyTiles(dmg, 4U, part), temeraire::Status::Ok);
+    const temeraire::LinearRgba src { 0.3F, 0.1F, 0.2F, 0.5F };
+    EXPECT_EQ(temeraire::executeOpenClWithFallback(st, gpuTarget.target, part, src), temeraire::Status::Ok);
+    EXPECT_EQ(temeraire::executeSolidBlendTiles(cpuTarget.target, part, src, false), temeraire::Status::Ok);
+    EXPECT_EQ(mock.kernelDispatches, 2U);
+    for (size_t i = 0U; i < gpuTarget.resCol.size(); ++i) {
+        EXPECT_NEAR(gpuTarget.resCol[i].r, cpuTarget.resCol[i].r, 1.0e-5F);
+        EXPECT_NEAR(gpuTarget.resCol[i].g, cpuTarget.resCol[i].g, 1.0e-5F);
+        EXPECT_NEAR(gpuTarget.resCol[i].b, cpuTarget.resCol[i].b, 1.0e-5F);
+        EXPECT_NEAR(gpuTarget.resCol[i].a, cpuTarget.resCol[i].a, 1.0e-5F);
+    }
+
+    // Runtime enqueue failure falls back per tile without double blending.
+    mock.failEnqueue = true;
+    EXPECT_EQ(temeraire::executeOpenClWithFallback(st, gpuTarget.target, part, src), temeraire::Status::Ok);
+    EXPECT_EQ(temeraire::executeSolidBlendTiles(cpuTarget.target, part, src, true), temeraire::Status::Ok);
+    EXPECT_EQ(mock.kernelDispatches, 2U);
+    EXPECT_NEAR(gpuTarget.resCol[0].r, cpuTarget.resCol[0].r, 1.0e-5F);
+
     temeraire::releaseOpenClTileBackend(st);
     EXPECT_EQ(st.liveHandles, 0U);
-    EXPECT_EQ(st.releasedHandles, 15U);
+    EXPECT_EQ(mock.liveObjects(), 0U);
+
+#ifdef TEMERAIRE_MOCK_OPENCL_LIB
+    void* icdHandle = ::dlopen(TEMERAIRE_MOCK_OPENCL_LIB, RTLD_NOW | RTLD_LOCAL);
+    ASSERT_NE(icdHandle, nullptr);
+    using ResetFn     = void (*)();
+    using DispatchFn  = std::uint32_t (*)();
+    using LiveObjFn   = std::size_t (*)();
+    ResetFn resetFn   = nullptr;
+    DispatchFn dispFn = nullptr;
+    LiveObjFn liveFn  = nullptr;
+    void* symR        = ::dlsym(icdHandle, "temeraire_mock_opencl_reset");
+    void* symD        = ::dlsym(icdHandle, "temeraire_mock_opencl_dispatch_count");
+    void* symL        = ::dlsym(icdHandle, "temeraire_mock_opencl_live_objects");
+    std::memcpy(&resetFn, &symR, sizeof(resetFn));
+    std::memcpy(&dispFn, &symD, sizeof(dispFn));
+    std::memcpy(&liveFn, &symL, sizeof(liveFn));
+    ASSERT_NE(resetFn, nullptr);
+    ASSERT_NE(dispFn, nullptr);
+    ASSERT_NE(liveFn, nullptr);
+    resetFn();
+    temeraire::OpenClBackendState dlSt {};
+    EXPECT_EQ(temeraire::initialiseOpenClTileBackend(dlSt, TEMERAIRE_MOCK_OPENCL_LIB, {}), temeraire::Status::Ok);
+    EXPECT_EQ(dlSt.activeBackend, temeraire::BackendKind::OpenClAccelerator);
+    EXPECT_EQ(dlSt.liveHandles, 7U);
+    EXPECT_EQ(temeraire::executeOpenClWithFallback(dlSt, gpuTarget.target, part, src), temeraire::Status::Ok);
+    EXPECT_EQ(dispFn(), 2U);
+    temeraire::releaseOpenClTileBackend(dlSt);
+    EXPECT_EQ(liveFn(), 0U);
+    ::dlclose(icdHandle);
+#endif
 
     temeraire::FrameDiagnostics diag { temeraire::BackendKind::OpenClAccelerator, 2U, 4U, 1.5F,
         temeraire::InspectionMode::Standard };
@@ -849,6 +983,197 @@ TEST(TemeraireR5, CoverageOpenClRollbackStagesAndDiagnostics)
     EXPECT_STREQ(temeraire::backendKindLabel(temeraire::BackendKind::CpuScalar), "CPU_SCALAR");
     temeraire::RenderTarget unbound {};
     EXPECT_EQ(temeraire::renderHighContrastWireframe(unbound), temeraire::Status::InvalidState);
+}
+
+TEST(TemeraireReviewRegressions, TranslucencyNormalMatrixHdrCommandListCommitAndGuards)
+{
+    // F-011: RenderTarget::arena() must expose const access only.
+    static_assert(std::is_const_v<std::remove_reference_t<decltype(std::declval<temeraire::RenderTarget&>().arena())>>);
+
+    // F-002: Two-layer translucent compositing preserves background in both submission orders.
+    auto renderLayered = [](bool frontFirst) {
+        OwnedTarget ot;
+        EXPECT_TRUE(ot.init(128U, 128U, 2U));
+        temeraire::RendererFacade facade {};
+        EXPECT_EQ(facade.setSamples(2U), temeraire::Status::Ok);
+        EXPECT_EQ(facade.bindTarget({ 128U, 128U }, ot.target.arena()), temeraire::Status::Ok);
+        temeraire::Vertex3D bg[3] {
+            { { -2.0F, -2.0F, -1.0F }, { 0.0F, 0.0F, 1.0F }, { 0.0F, 0.0F, 1.0F }, 1.0F, 1.0F },
+            { { 2.0F, -2.0F, -1.0F }, { 0.0F, 0.0F, 1.0F }, { 0.0F, 0.0F, 1.0F }, 1.0F, 1.0F },
+            { { 0.0F, 2.0F, -1.0F }, { 0.0F, 0.0F, 1.0F }, { 0.0F, 0.0F, 1.0F }, 1.0F, 1.0F },
+        };
+        temeraire::Vertex3D mid[3] {
+            { { -2.0F, -2.0F, 0.0F }, { 0.0F, 0.0F, 1.0F }, { 0.0F, 1.0F, 0.0F }, 1.0F, 0.5F },
+            { { 2.0F, -2.0F, 0.0F }, { 0.0F, 0.0F, 1.0F }, { 0.0F, 1.0F, 0.0F }, 1.0F, 0.5F },
+            { { 0.0F, 2.0F, 0.0F }, { 0.0F, 0.0F, 1.0F }, { 0.0F, 1.0F, 0.0F }, 1.0F, 0.5F },
+        };
+        temeraire::Vertex3D front[3] {
+            { { -2.0F, -2.0F, 1.0F }, { 0.0F, 0.0F, 1.0F }, { 1.0F, 0.0F, 0.0F }, 1.0F, 0.5F },
+            { { 2.0F, -2.0F, 1.0F }, { 0.0F, 0.0F, 1.0F }, { 1.0F, 0.0F, 0.0F }, 1.0F, 0.5F },
+            { { 0.0F, 2.0F, 1.0F }, { 0.0F, 0.0F, 1.0F }, { 1.0F, 0.0F, 0.0F }, 1.0F, 0.5F },
+        };
+        temeraire::DrawSubmission3D draws[3] {
+            { 1U, temeraire::Mat4::identity(), { bg, 3U }, { 0.0F, 1.0F } },
+            { frontFirst ? 3U : 2U, temeraire::Mat4::identity(), { frontFirst ? front : mid, 3U }, { 0.0F, 1.0F } },
+            { frontFirst ? 2U : 3U, temeraire::Mat4::identity(), { frontFirst ? mid : front, 3U }, { 0.0F, 1.0F } },
+        };
+        temeraire::SceneFrame3D frame {};
+        frame.view.eye  = { 0.0F, 0.0F, 4.0F };
+        frame.draws     = draws;
+        frame.drawCount = 3U;
+        EXPECT_EQ(facade.render(frame), temeraire::Status::Ok);
+        return ot.resCol[(64U * 128U) + 64U];
+    };
+    const temeraire::LinearRgba c1 = renderLayered(true);
+    const temeraire::LinearRgba c2 = renderLayered(false);
+    EXPECT_NEAR(c1.r, c2.r, 1.0e-4F);
+    EXPECT_NEAR(c1.g, c2.g, 1.0e-4F);
+    EXPECT_NEAR(c1.b, c2.b, 1.0e-4F);
+    EXPECT_GT(c1.r, 0.4F);
+    EXPECT_GT(c1.g, 0.2F);
+    EXPECT_GT(c1.b, 0.1F);
+
+    // Multi-pair translucent splitting reports pre-split drawCount.
+    auto makeTri = [](float z0, float z1, float z2, uint32_t id) {
+        temeraire::ScreenTriangle3D t {};
+        t.entityId     = id;
+        t.screenPos[0] = { 0.0F, 0.0F };
+        t.screenPos[1] = { 10.0F, 0.0F };
+        t.screenPos[2] = { 0.0F, 10.0F };
+        t.ndcDepth[0]  = z0;
+        t.ndcDepth[1]  = z1;
+        t.ndcDepth[2]  = z2;
+        t.maxX         = 10;
+        t.maxY         = 10;
+        return t;
+    };
+    temeraire::TranslucentEntry pairs[4] {
+        { makeTri(0.1F, 0.9F, 0.5F, 1U), 0.5F },
+        { makeTri(0.9F, 0.1F, 0.5F, 2U), 0.5F },
+        { makeTri(0.2F, 0.8F, 0.5F, 3U), 0.5F },
+        { makeTri(0.8F, 0.2F, 0.5F, 4U), 0.5F },
+    };
+    temeraire::TranslucentBatch batch {};
+    EXPECT_EQ(temeraire::buildSortedTranslucentBatch(pairs, 4U, batch), temeraire::Status::Ok);
+    EXPECT_EQ(batch.drawCount, 4U);
+    EXPECT_GT(batch.count, 4U);
+
+    // F-003: Inverse-transpose normal matrix under +90 deg Z rotation and non-uniform scale, plus NaN rejection.
+    temeraire::Vertex3D unitTri[3] {
+        { { 0.0F, 0.0F, 0.0F }, { 1.0F, 0.0F, 0.0F }, { 1.0F, 1.0F, 1.0F }, 1.0F, 1.0F },
+        { { 1.0F, 0.0F, 0.0F }, { 1.0F, 0.0F, 0.0F }, { 1.0F, 1.0F, 1.0F }, 1.0F, 1.0F },
+        { { 0.0F, 1.0F, 0.0F }, { 1.0F, 0.0F, 0.0F }, { 1.0F, 1.0F, 1.0F }, 1.0F, 1.0F },
+    };
+    temeraire::DrawSubmission3D rotDraw { 1U, temeraire::Mat4::identity(), { unitTri, 3U }, { 0.0F, 1.0F } };
+    rotDraw.model.m[0] = 0.0F;
+    rotDraw.model.m[1] = 1.0F;
+    rotDraw.model.m[4] = -1.0F;
+    rotDraw.model.m[5] = 0.0F;
+    temeraire::Mat4 nm {};
+    EXPECT_EQ(temeraire::validateMeshAndTransform(rotDraw, &nm), temeraire::Status::Ok);
+    EXPECT_NEAR(nm.m[0], 0.0F, 1.0e-5F);
+    EXPECT_NEAR(nm.m[1], 1.0F, 1.0e-5F);
+    EXPECT_NEAR(nm.m[4], -1.0F, 1.0e-5F);
+    temeraire::DrawSubmission3D scaleDraw { 1U, temeraire::Mat4::identity(), { unitTri, 3U }, { 0.0F, 1.0F } };
+    scaleDraw.model.m[0] = 2.0F;
+    EXPECT_EQ(temeraire::validateMeshAndTransform(scaleDraw, &nm), temeraire::Status::Ok);
+    EXPECT_NEAR(nm.m[0], 0.5F, 1.0e-5F);
+    EXPECT_NEAR(nm.m[5], 1.0F, 1.0e-5F);
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    for (int field = 0; field < 4; ++field) {
+        temeraire::Vertex3D bad[3] { unitTri[0], unitTri[1], unitTri[2] };
+        if (field == 0) {
+            bad[1].position.x = qnan;
+        } else if (field == 1) {
+            bad[1].normal.y = qnan;
+        } else if (field == 2) {
+            bad[1].uv.x = qnan;
+        } else {
+            bad[1].opacity = qnan;
+        }
+        temeraire::DrawSubmission3D badSub { 1U, temeraire::Mat4::identity(), { bad, 3U }, { 0.0F, 1.0F } };
+        EXPECT_EQ(temeraire::validateMeshAndTransform(badSub, &nm), temeraire::Status::InvalidArgument);
+    }
+
+    // F-004: Multi-segment HDR Rgba16Float read/write and blit.
+    std::vector<uint8_t> segA(64U, 0U);
+    std::vector<uint8_t> segB(64U, 0U);
+    temeraire::MultiRegionSurface hdrSurf {};
+    hdrSurf.width        = 4U;
+    hdrSurf.height       = 4U;
+    hdrSurf.pitchBytes   = 32U;
+    hdrSurf.format       = temeraire::PixelFormat::Rgba16Float;
+    hdrSurf.segmentCount = 2U;
+    hdrSurf.segments[0]  = { segA.data(), static_cast<uint32_t>(segA.size()) };
+    hdrSurf.segments[1]  = { segB.data(), static_cast<uint32_t>(segB.size()) };
+    ASSERT_EQ(temeraire::validateSurfaceLayout(hdrSurf), temeraire::Status::Ok);
+    OwnedTarget hdrSrc;
+    ASSERT_TRUE(hdrSrc.init(4U, 4U, 1U));
+    hdrSrc.target.clear({ 2.0F, 0.5F, 0.25F, 1.0F });
+    EXPECT_EQ(temeraire::blitTargetLinearScaled(hdrSrc.target, hdrSurf), temeraire::Status::Ok);
+    uint64_t px64 = 0ULL;
+    EXPECT_EQ(temeraire::readSurfacePixel64(hdrSurf, 3U, 3U, &px64), temeraire::Status::Ok);
+    const temeraire::LinearRgba hdrDec = temeraire::decodePixelToLinear(static_cast<uint32_t>(px64 & 0xFFFFFFFFULL),
+        temeraire::PixelFormat::Rgba16Float, static_cast<uint32_t>(px64 >> 32U));
+    EXPECT_NEAR(hdrDec.r, 2.0F, 0.01F);
+    EXPECT_NEAR(hdrDec.g, 0.5F, 0.01F);
+    uint32_t rejectedWord = 0U;
+    EXPECT_EQ(temeraire::readSurfacePixelWord(hdrSurf, 0U, 0U, &rejectedWord), temeraire::Status::InvalidArgument);
+
+    // F-005: CommandList2D copy/move preserves valid edge pointers after source reset/destruction.
+    temeraire::CommandList2D movedList {};
+    temeraire::CommandList2D copiedList {};
+    {
+        temeraire::CommandList2D srcList {};
+        temeraire::Path2D rect {};
+        ASSERT_EQ(rect.addRect(0.0F, 0.0F, 32.0F, 32.0F), temeraire::Status::Ok);
+        temeraire::Brush2D red {};
+        red.kind  = temeraire::BrushKind::Solid;
+        red.solid = { 1.0F, 0.0F, 0.0F, 1.0F };
+        ASSERT_EQ(srcList.recordFill(rect, red, temeraire::FillRule::NonZero), temeraire::Status::Ok);
+        copiedList = srcList;
+        EXPECT_NE(copiedList.commands()[0].edges, srcList.commands()[0].edges);
+        srcList.reset();
+        movedList = std::move(copiedList);
+    }
+    OwnedTarget cmdTarget;
+    ASSERT_TRUE(cmdTarget.init(64U, 64U, 1U));
+    cmdTarget.target.clear({ 0.0F, 0.0F, 0.0F, 1.0F });
+    temeraire::DamageTracker cmdDmg {};
+    ASSERT_EQ(cmdDmg.reset(64U, 64U), temeraire::Status::Ok);
+    cmdDmg.markTileDirty(0U, 0U);
+    EXPECT_EQ(temeraire::renderCommandList2D(movedList, cmdTarget.target, cmdDmg), temeraire::Status::Ok);
+    EXPECT_NEAR(cmdTarget.resCol[(10U * 64U) + 10U].r, 1.0F, 1.0e-4F);
+
+    // F-006 & F-010: Malformed FrameCommit2D, dimension mismatch, and excessive segmentCount guards.
+    temeraire::FrameCommit2D commit {};
+    commit.segmentCount = 999U;
+    uint64_t totalBytes = 0ULL;
+    EXPECT_EQ(temeraire::sumCommitSegments(commit, totalBytes), temeraire::Status::OutOfBounds);
+    temeraire::MultiRegionSurface badSurf {};
+    badSurf.segmentCount = 999U;
+    EXPECT_EQ(badSurf.sumSegments(totalBytes), temeraire::Status::OutOfBounds);
+    commit.width                 = 4U;
+    commit.height                = 4U;
+    commit.pitchBytes            = 0U;
+    commit.segmentCount          = 1U;
+    commit.segments[0].sizeBytes = 64U;
+    EXPECT_EQ(temeraire::validateFrameCommit(commit), temeraire::Status::InvalidArgument);
+    commit.pitchBytes      = 16U;
+    commit.damage.count    = 1U;
+    commit.damage.rects[0] = { 0U, 0U, 64U, 64U };
+    EXPECT_EQ(temeraire::validateFrameCommit(commit), temeraire::Status::OutOfBounds);
+    temeraire::DamageTracker mismatchDmg {};
+    ASSERT_EQ(mismatchDmg.reset(8U, 8U), temeraire::Status::Ok);
+    EXPECT_EQ(temeraire::buildAtomicFrameCommit(hdrSurf, mismatchDmg, 1U, commit), temeraire::Status::InvalidArgument);
+
+    // F-009: Inspection pass rejects null triangles with positive count, accepts count == 0.
+    EXPECT_EQ(
+        temeraire::renderInspectionPass(temeraire::InspectionLayerView { nullptr, 1U, nullptr, 0U }, cmdTarget.target),
+        temeraire::Status::InvalidArgument);
+    EXPECT_EQ(
+        temeraire::renderInspectionPass(temeraire::InspectionLayerView { nullptr, 0U, nullptr, 0U }, cmdTarget.target),
+        temeraire::Status::Ok);
 }
 
 } // namespace

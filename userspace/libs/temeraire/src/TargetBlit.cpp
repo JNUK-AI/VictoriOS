@@ -49,6 +49,23 @@ static LinearRgba sampleBilinear(const RenderTarget& target, float u, float v) n
     };
 }
 
+/// @brief Encode one linear colour and write `32`-bit or `64`-bit pixels to `destination`.
+/// @param destination Validated destination surface.
+/// @param x Zero-based column coordinate.
+/// @param y Zero-based row coordinate.
+/// @param colour Source linear pixel.
+/// @return `Status::Ok` on success, otherwise error status.
+/// @satisfies TEM-002-04
+static Status writeEncodedPixel(
+    MultiRegionSurface& destination, uint32_t x, uint32_t y, const LinearRgba& colour) noexcept
+{
+    if (destination.format == PixelFormat::Rgba16Float) {
+        return writeSurfacePixel64(destination, x, y, encodeLinearToRgba16Float(colour));
+    }
+    const uint32_t word { encodeLinearToFormat(colour, destination.format) };
+    return writeSurfacePixelWord(destination, x, y, word);
+}
+
 /// @brief Copy one coarse tile rectangle from `target` into `destination`.
 /// @param target Bound render target matching destination size.
 /// @param tx Tile column index.
@@ -66,9 +83,7 @@ static Status copySingleTile(
     for (uint32_t y { y0 }; y < y1; ++y) {
         const size_t rowBase { static_cast<size_t>(y) * static_cast<size_t>(target.width()) };
         for (uint32_t x { x0 }; x < x1; ++x) {
-            const uint32_t word { encodeLinearToFormat(
-                target.arena().resolvedColour[rowBase + x], destination.format) };
-            const Status st { writeSurfacePixelWord(destination, x, y, word) };
+            const Status st { writeEncodedPixel(destination, x, y, target.arena().resolvedColour[rowBase + x]) };
             if (st != Status::Ok) {
                 return st;
             }
@@ -108,8 +123,7 @@ Status blitTargetLinearScaled(const RenderTarget& target, MultiRegionSurface& de
         const float v { static_cast<float>(y) * invH };
         for (uint32_t x { 0U }; x < destination.width; ++x) {
             const float u { static_cast<float>(x) * invW };
-            const uint32_t word { encodeLinearToFormat(sampleBilinear(target, u, v), destination.format) };
-            const Status st { writeSurfacePixelWord(destination, x, y, word) };
+            const Status st { writeEncodedPixel(destination, x, y, sampleBilinear(target, u, v)) };
             if (st != Status::Ok) {
                 return st;
             }

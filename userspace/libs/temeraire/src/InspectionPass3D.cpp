@@ -82,8 +82,11 @@ Status renderInspectionPass(const InspectionLayerView& layer, RenderTarget& targ
     if (!target.isBound()) {
         return Status::InvalidState;
     }
-    if ((layer.count == 0U) || (layer.triangles == nullptr)) {
+    if (layer.count == 0U) {
         return Status::Ok;
+    }
+    if (layer.triangles == nullptr) {
+        return Status::InvalidArgument;
     }
     const size_t pixelCount { static_cast<size_t>(target.width()) * static_cast<size_t>(target.height()) };
     if ((layer.isolatedDepth == nullptr) || (layer.depthCapacity < pixelCount)) {

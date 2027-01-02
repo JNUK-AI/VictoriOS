@@ -75,13 +75,13 @@ def _prove_address_word_and_block() -> None:
         "xmit_slva_encoding_injective",
         z3.Implies(z3.And(valid_a1, valid_a2, enc1 == enc2), z3.And(a1 == a2, r1 == r2)),
     )
-    is_write = z3.Bool("is_write")
     spd_wd = z3.Bool("spd_wd")
     in_spd = z3.And(z3.UGE(a1, z3.BitVecVal(0x50, 8)), z3.ULE(a1, z3.BitVecVal(0x57, 8)))
-    blocked = z3.And(is_write, spd_wd, in_spd)
+    tx_allowed = z3.Not(z3.And(spd_wd, in_spd, r1 == z3.BitVecVal(0, 1)))
+    spd_write_byte = z3.And(z3.UGE(enc1, z3.BitVecVal(0xA0, 8)), z3.ULE(enc1, z3.BitVecVal(0xAE, 8)), (enc1 & 1) == 0)
     prove(
         "spd_writes_blocked_when_spd_wd_set",
-        z3.Implies(z3.And(spd_wd, in_spd, is_write), blocked),
+        z3.Implies(z3.And(valid_a1, spd_wd, spd_write_byte), z3.Not(tx_allowed)),
     )
     word = z3.BitVec("word", 16)
     lo = z3.Extract(7, 0, word)
@@ -89,8 +89,9 @@ def _prove_address_word_and_block() -> None:
     rebuilt = z3.ZeroExt(8, lo) | (z3.ZeroExt(8, hi) << 8)
     prove("word_little_endian_round_trip", rebuilt == word)
     block_len = z3.BitVec("block_len", 8)
+    idx = z3.BitVec("idx", 8)
     valid_len = z3.And(z3.UGE(block_len, z3.BitVecVal(1, 8)), z3.ULE(block_len, z3.BitVecVal(32, 8)))
-    prove("block_length_within_32_byte_buffer", z3.Implies(valid_len, z3.ULE(block_len, z3.BitVecVal(32, 8))))
+    prove("block_length_within_32_byte_buffer", z3.Implies(z3.And(valid_len, z3.ULT(idx, block_len)), z3.ULT(idx, z3.BitVecVal(32, 8))))
 
 
 def main() -> int:

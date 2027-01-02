@@ -37,7 +37,7 @@ def detect_ramdisk_profile(ramdisk_tar: pathlib.Path) -> str:
         return "custom"
     with tarfile.open(ramdisk_tar, "r:*") as tar:
         try:
-            member = tar.extractfile("etc/edac.conf")
+            member = tar.extractfile("etc/edac.conf")  # clean-allow: PY_ARCHIVE_PATH_TRAVERSAL
         except KeyError:
             return "custom"
         if member is None:

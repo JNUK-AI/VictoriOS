@@ -46,7 +46,7 @@ struct MultiRegionSurface final {
     uint32_t width { 0U };
     /// @brief Visible surface height in pixels.
     uint32_t height { 0U };
-    /// @brief Scanline pitch in bytes (`>= width * 4`).
+    /// @brief Scanline pitch in bytes (`>= width * bytesPerPixel(format)`).
     uint32_t pitchBytes { 0U };
     /// @brief Pixel encoding stored in every segment.
     PixelFormat format { PixelFormat::Rgba8Srgb };
@@ -64,8 +64,12 @@ struct MultiRegionSurface final {
         if ((!validDims) || (segmentCount == 0U) || (segmentCount > kMaxSurfaceSegments)) {
             return Status::OutOfBounds;
         }
-        const uint64_t minPitch { static_cast<uint64_t>(width) * 4ULL };
-        if ((static_cast<uint64_t>(pitchBytes) < minPitch) || ((pitchBytes % 4U) != 0U)) {
+        const uint32_t bpp { bytesPerPixel(format) };
+        if (bpp == 0U) {
+            return Status::InvalidArgument;
+        }
+        const uint64_t minPitch { static_cast<uint64_t>(width) * static_cast<uint64_t>(bpp) };
+        if ((static_cast<uint64_t>(pitchBytes) < minPitch) || ((pitchBytes % bpp) != 0U)) {
             return Status::InvalidArgument;
         }
         return Status::Ok;
@@ -76,10 +80,17 @@ struct MultiRegionSurface final {
     /// @return `Status::Ok` when all segment descriptors are valid.
     [[nodiscard]] Status sumSegments(uint64_t& outTotal) const noexcept
     {
+        if ((segmentCount == 0U) || (segmentCount > kMaxSurfaceSegments)) {
+            return Status::OutOfBounds;
+        }
+        const uint32_t bpp { bytesPerPixel(format) };
+        if (bpp == 0U) {
+            return Status::InvalidArgument;
+        }
         uint64_t totalBytes { 0ULL };
         for (size_t i { 0U }; i < segmentCount; ++i) {
             const SurfaceSegment& seg { segments[i] };
-            if ((seg.data == nullptr) || (seg.sizeBytes == 0U) || ((seg.sizeBytes % 4U) != 0U)) {
+            if ((seg.data == nullptr) || (seg.sizeBytes == 0U) || ((seg.sizeBytes % bpp) != 0U)) {
                 return Status::InvalidArgument;
             }
             if (static_cast<uint64_t>(seg.sizeBytes) > kMaxSegmentBytes) {
@@ -133,11 +144,16 @@ struct MultiRegionSurface final {
         || (surface.segmentCount > kMaxSurfaceSegments)) {
         return Status::OutOfBounds;
     }
+    const uint32_t bpp { bytesPerPixel(surface.format) };
+    if (bpp == 0U) {
+        return Status::InvalidArgument;
+    }
+    const uint64_t pixelBytes { static_cast<uint64_t>(bpp) };
     uint64_t remaining { (static_cast<uint64_t>(y) * static_cast<uint64_t>(surface.pitchBytes))
-        + (static_cast<uint64_t>(x) * 4ULL) };
+        + (static_cast<uint64_t>(x) * pixelBytes) };
     for (size_t i { 0U }; i < surface.segmentCount; ++i) {
         const uint64_t segLen { static_cast<uint64_t>(surface.segments[i].sizeBytes) };
-        if ((segLen >= 4ULL) && (remaining <= (segLen - 4ULL))) {
+        if ((segLen >= pixelBytes) && (remaining <= (segLen - pixelBytes))) {
             outAddr->segmentIndex = i;
             outAddr->offsetBytes  = static_cast<uint32_t>(remaining);
             return Status::Ok;
@@ -155,11 +171,14 @@ struct MultiRegionSurface final {
 /// @param x Zero-based column.
 /// @param y Zero-based row.
 /// @param outWord Destination word receiving pixel value.
-/// @return `Status::Ok` when read succeeds, otherwise `Status::OutOfBounds`.
+/// @return `Status::Ok` when read succeeds, otherwise `Status::InvalidArgument` or `Status::OutOfBounds`.
 /// @satisfies TEM-002-01
 [[nodiscard]] inline Status readSurfacePixelWord(
     const MultiRegionSurface& surface, uint32_t x, uint32_t y, uint32_t* outWord) noexcept
 {
+    if (bytesPerPixel(surface.format) != sizeof(uint32_t)) {
+        return Status::InvalidArgument;
+    }
     SegmentAddress addr {};
     if ((outWord == nullptr) || (resolvePixelAddress(surface, x, y, &addr) != Status::Ok)) {
         return Status::OutOfBounds;
@@ -177,11 +196,14 @@ struct MultiRegionSurface final {
 /// @param x Zero-based column.
 /// @param y Zero-based row.
 /// @param word Packed `32`-bit pixel word.
-/// @return `Status::Ok` when write succeeds, otherwise `Status::OutOfBounds`.
+/// @return `Status::Ok` when write succeeds, otherwise `Status::InvalidArgument` or `Status::OutOfBounds`.
 /// @satisfies TEM-002-01
 [[nodiscard]] inline Status writeSurfacePixelWord(
     MultiRegionSurface& surface, uint32_t x, uint32_t y, uint32_t word) noexcept
 {
+    if (bytesPerPixel(surface.format) != sizeof(uint32_t)) {
+        return Status::InvalidArgument;
+    }
     SegmentAddress addr {};
     if (resolvePixelAddress(surface, x, y, &addr) != Status::Ok) {
         return Status::OutOfBounds;
@@ -191,6 +213,56 @@ struct MultiRegionSurface final {
         return Status::InvalidArgument;
     }
     memcpy(seg.data + addr.offsetBytes, &word, sizeof(uint32_t));
+    return Status::Ok;
+}
+
+/// @brief Read one `64`-bit half-float pixel safely across `8`-byte-aligned segments.
+/// @param surface Source `Rgba16Float` surface view.
+/// @param x Zero-based column.
+/// @param y Zero-based row.
+/// @param outQword Destination receiving packed `64`-bit pixel value.
+/// @return `Status::Ok` when read succeeds, otherwise `Status::InvalidArgument` or `Status::OutOfBounds`.
+/// @satisfies TEM-002-05
+[[nodiscard]] inline Status readSurfacePixel64(
+    const MultiRegionSurface& surface, uint32_t x, uint32_t y, uint64_t* outQword) noexcept
+{
+    if (bytesPerPixel(surface.format) != sizeof(uint64_t)) {
+        return Status::InvalidArgument;
+    }
+    SegmentAddress addr {};
+    if ((outQword == nullptr) || (resolvePixelAddress(surface, x, y, &addr) != Status::Ok)) {
+        return Status::OutOfBounds;
+    }
+    const SurfaceSegment& seg { surface.segments[addr.segmentIndex] };
+    if (seg.data == nullptr) {
+        return Status::InvalidArgument;
+    }
+    memcpy(outQword, seg.data + addr.offsetBytes, sizeof(uint64_t));
+    return Status::Ok;
+}
+
+/// @brief Write one `64`-bit half-float pixel safely across `8`-byte-aligned segments.
+/// @param surface Destination `Rgba16Float` surface view.
+/// @param x Zero-based column.
+/// @param y Zero-based row.
+/// @param qword Packed `64`-bit `Rgba16Float` pixel value.
+/// @return `Status::Ok` when write succeeds, otherwise `Status::InvalidArgument` or `Status::OutOfBounds`.
+/// @satisfies TEM-002-05
+[[nodiscard]] inline Status writeSurfacePixel64(
+    MultiRegionSurface& surface, uint32_t x, uint32_t y, uint64_t qword) noexcept
+{
+    if (bytesPerPixel(surface.format) != sizeof(uint64_t)) {
+        return Status::InvalidArgument;
+    }
+    SegmentAddress addr {};
+    if (resolvePixelAddress(surface, x, y, &addr) != Status::Ok) {
+        return Status::OutOfBounds;
+    }
+    const SurfaceSegment& seg { surface.segments[addr.segmentIndex] };
+    if (seg.data == nullptr) {
+        return Status::InvalidArgument;
+    }
+    memcpy(seg.data + addr.offsetBytes, &qword, sizeof(uint64_t));
     return Status::Ok;
 }
 

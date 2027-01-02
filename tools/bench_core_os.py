@@ -295,7 +295,7 @@ def build_bench_ramdisk(
         for member in zin.getmembers():
             if member.name.lstrip("./") in skipped:
                 continue
-            payload = zin.extractfile(member) if member.isfile() else None
+            payload = zin.extractfile(member) if member.isfile() else None  # clean-allow: PY_ARCHIVE_PATH_TRAVERSAL
             zout.addfile(member, payload)
 
         if overrides is not None:

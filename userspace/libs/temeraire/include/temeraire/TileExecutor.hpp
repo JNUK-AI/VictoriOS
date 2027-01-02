@@ -60,8 +60,8 @@ struct OpenClFaultHooks final {
     bool failBuildProgram { false };
     /// @brief Force device buffer allocation failure when true.
     bool failAllocBuffer { false };
-    /// @brief Simulate a successful platform probe during offline fault-injection tests.
-    bool simulateProbeSuccess { false };
+    /// @brief Optional injected `OpenCL` 1.2 `ApiTable` pointer for deterministic host verification.
+    const void* injectedApiTable { nullptr };
 };
 
 /// @brief Lifecycle and resource accounting state for the optional `OpenCL` tile backend.
@@ -131,6 +131,9 @@ struct OpenClBackendState final {
             return false;
         }
         const WorkerTileQueue& q { partition.queues[w] };
+        if (q.count > kMaxTileCount) {
+            return false;
+        }
         for (size_t i { 0U }; i < q.count; ++i) {
             const TileCoord& c { q.tiles[i] };
             if ((c.tx >= kMaxTileCols) || (c.ty >= kMaxTileRows)) {

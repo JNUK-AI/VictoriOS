@@ -106,10 +106,23 @@ Rgba8 encodeLinearToRgba8(const LinearRgba& colour) noexcept
         static_cast<uint8_t>(aF + 0.5F),
     };
 }
+/// @brief Implement `encodeLinearToRgba16Float`.
+
+uint64_t encodeLinearToRgba16Float(const LinearRgba& colour) noexcept
+{
+    const uint64_t r { static_cast<uint64_t>(floatToHalf(colour.r)) };
+    const uint64_t g { static_cast<uint64_t>(floatToHalf(colour.g)) };
+    const uint64_t b { static_cast<uint64_t>(floatToHalf(colour.b)) };
+    const uint64_t a { static_cast<uint64_t>(floatToHalf(clampLinearUnit(colour.a))) };
+    return r | (g << 16U) | (b << 32U) | (a << 48U);
+}
 /// @brief Implement `encodeLinearToFormat`.
 
 uint32_t encodeLinearToFormat(const LinearRgba& colour, PixelFormat format) noexcept
 {
+    if (format == PixelFormat::Rgba16Float) {
+        return static_cast<uint32_t>(encodeLinearToRgba16Float(colour) & 0xFFFFFFFFULL);
+    }
     if (format == PixelFormat::Rgb10A2Linear) {
         return encodeLinearToRgb10A2(colour);
     }

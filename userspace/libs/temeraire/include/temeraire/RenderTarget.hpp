@@ -99,7 +99,7 @@ public:
     /// @param background Linear clear colour.
     void clear(const LinearRgba& background) noexcept
     {
-        if (!m_bound) {
+        if (!hasValidArena()) {
             return;
         }
         const size_t pixels { static_cast<size_t>(m_width) * static_cast<size_t>(m_height) };
@@ -118,7 +118,7 @@ public:
     /// @brief Resolve multisample colour by linear average and picking ID by nearest covered sample.
     void resolve() noexcept
     {
-        if (!m_bound) {
+        if (!hasValidArena()) {
             return;
         }
         const size_t pixels { static_cast<size_t>(m_width) * static_cast<size_t>(m_height) };
@@ -152,10 +152,10 @@ public:
     }
 
     /// @brief Query whether valid backing storage is bound.
-    /// @return True when bound and ready.
+    /// @return True when bound and backing arena invariants hold.
     [[nodiscard]] bool isBound() const noexcept
     {
-        return m_bound;
+        return hasValidArena();
     }
 
     /// @brief Return bound width in pixels.
@@ -179,14 +179,7 @@ public:
         return m_samples;
     }
 
-    /// @brief Access mutable attachment arena pointers.
-    /// @return Reference to bound `AttachmentArena`.
-    [[nodiscard]] AttachmentArena& arena() noexcept
-    {
-        return m_arena;
-    }
-
-    /// @brief Access read-only attachment arena pointers.
+    /// @brief Access read-only attachment arena pointers and capacities.
     /// @return Const reference to bound `AttachmentArena`.
     [[nodiscard]] const AttachmentArena& arena() const noexcept
     {
@@ -194,6 +187,30 @@ public:
     }
 
 private:
+    /// @brief Validate bound state, sample count, and viewport bounds.
+    /// @return True when target dimensions and sample count are valid.
+    [[nodiscard]] bool hasValidDimensions() const noexcept
+    {
+        return m_bound && isValidSampleCount(m_samples) && (m_width > 0U) && (m_height > 0U)
+            && (m_width <= kMaxCanvasWidth) && (m_height <= kMaxCanvasHeight);
+    }
+
+    /// @brief Revalidate bound flag, dimensions, sample count, non-null pointers, and capacities.
+    /// @return True when every backing buffer covers the active target dimensions.
+    [[nodiscard]] bool hasValidArena() const noexcept
+    {
+        if (!hasValidDimensions()) {
+            return false;
+        }
+        const uint64_t pixels { static_cast<uint64_t>(m_width) * static_cast<uint64_t>(m_height) };
+        const uint64_t totalSamples { pixels * static_cast<uint64_t>(m_samples) };
+        const bool nonNull { (m_arena.msaaColour != nullptr) && (m_arena.msaaPickId != nullptr)
+            && (m_arena.msaaDepth != nullptr) && (m_arena.resolvedColour != nullptr)
+            && (m_arena.resolvedPickId != nullptr) };
+        return nonNull && (static_cast<uint64_t>(m_arena.pixelCapacity) >= pixels)
+            && (static_cast<uint64_t>(m_arena.sampleCapacity) >= totalSamples);
+    }
+
     uint32_t m_width { 0U }; ///< Bound target width in pixels.
     uint32_t m_height { 0U }; ///< Bound target height in pixels.
     uint32_t m_samples { 1U }; ///< Active samples per pixel.

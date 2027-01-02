@@ -98,16 +98,31 @@ public:
             return Status::InvalidArgument;
         }
         m_translucentDraws = 0U;
+        if ((frame.drawCount > 0U) && (frame.draws == nullptr)) {
+            return Status::InvalidArgument;
+        }
         const Vec3 skyBg { evaluateSkyRadiance(frame.sky, Vec3 { 0.0F, 0.2F, -1.0F }) };
         m_target.clear(LinearRgba { skyBg.x, skyBg.y, skyBg.z, 1.0F });
         const Mat4 vp { frame.view.reversedZProjection(aspect) * frame.view.viewMatrix() };
+        TranslucentEntry staging[kMaxTranslucentSplits] {};
+        size_t stagingCount { 0U };
         for (size_t i { 0U }; i < frame.drawCount; ++i) {
-            if (frame.draws == nullptr) {
-                return Status::InvalidArgument;
-            }
-            const Status st { renderSubmission(frame.draws[i], vp, frame.shading) };
+            const Status st { renderSubmission(frame.draws[i], vp, frame.shading, staging, stagingCount) };
             if (st != Status::Ok) {
                 return st;
+            }
+        }
+        if (stagingCount > 0U) {
+            TranslucentBatch batch {};
+            const Status batchSt { buildSortedTranslucentBatch(staging, stagingCount, batch) };
+            if (batchSt != Status::Ok) {
+                return batchSt;
+            }
+            m_translucentDraws = batch.drawCount;
+            const TileRect fullRect { 0U, 0U, m_target.width(), m_target.height() };
+            for (size_t i { 0U }; i < batch.count; ++i) {
+                rasteriseTranslucentTriangleInBin16x16(
+                    batch.entries[i].triangle, fullRect, m_target, &RendererFacade::shaderCallback, &frame.shading);
             }
         }
         m_target.resolve();
@@ -189,13 +204,15 @@ private:
         return invW;
     }
 
-    /// @brief Transform, clip, and rasterise one submitted object mesh.
+    /// @brief Transform, clip, rasterise opaque triangles, and stage translucent triangles.
     /// @param sub Draw submission.
     /// @param vp Combined view-projection matrix.
     /// @param shading Active shading context.
+    /// @param staging Output buffer for translucent triangles.
+    /// @param stagingCount In/out count of staged translucent triangles.
     /// @return `Status::Ok` on success, otherwise error status.
-    [[nodiscard]] Status renderSubmission(
-        const DrawSubmission3D& sub, const Mat4& vp, const ShadingContext& shading) noexcept
+    [[nodiscard]] Status renderSubmission(const DrawSubmission3D& sub, const Mat4& vp, const ShadingContext& shading,
+        TranslucentEntry* staging, size_t& stagingCount) noexcept
     {
         Mat4 normalMat {};
         const Status valSt { validateMeshAndTransform(sub, &normalMat) };
@@ -223,16 +240,23 @@ private:
                     anyTranslucent = true;
                 }
             }
-            if (anyTranslucent) {
-                ++m_translucentDraws;
-            }
             ClippedTriangleFan fan {};
             const Status clipSt { clipTriangleToFrustum(cvs[0], cvs[1], cvs[2], fan) };
             if (clipSt != Status::Ok) {
                 return clipSt;
             }
             for (size_t t { 0U }; t < fan.count; ++t) {
-                rasteriseClippedTri(sub, fan, t, fullRect, shading);
+                const ScreenTriangle3D st { projectClippedTri(sub, fan, t) };
+                if (anyTranslucent) {
+                    if (stagingCount >= kMaxTranslucentSplits) {
+                        return Status::OutOfBounds;
+                    }
+                    const float avgW { (st.attrs[0].clip.w + st.attrs[1].clip.w + st.attrs[2].clip.w) / 3.0F };
+                    staging[stagingCount] = TranslucentEntry { st, avgW };
+                    ++stagingCount;
+                } else {
+                    rasteriseTriangleInBin16x16(st, fullRect, m_target, &RendererFacade::shaderCallback, &shading);
+                }
             }
         }
         return Status::Ok;
@@ -249,14 +273,13 @@ private:
         return static_cast<int32_t>(v);
     }
 
-    /// @brief Project and rasterise one clipped triangle into `m_target`.
+    /// @brief Project one clipped triangle into screen space with clamped integer bounds.
     /// @param sub Owning draw submission.
     /// @param fan Clipped triangle fan.
     /// @param triIndex Triangle index in `fan`.
-    /// @param fullRect Viewport bounds.
-    /// @param shading Active shading context.
-    void rasteriseClippedTri(const DrawSubmission3D& sub, const ClippedTriangleFan& fan, size_t triIndex,
-        const TileRect& fullRect, const ShadingContext& shading) noexcept
+    /// @return Projected `ScreenTriangle3D`.
+    [[nodiscard]] ScreenTriangle3D projectClippedTri(
+        const DrawSubmission3D& sub, const ClippedTriangleFan& fan, size_t triIndex) const noexcept
     {
         ScreenTriangle3D st {};
         st.entityId     = sub.entityId;
@@ -278,7 +301,7 @@ private:
         st.minY = clampScreenCoord(loY) - 1;
         st.maxX = clampScreenCoord(hiX) + 1;
         st.maxY = clampScreenCoord(hiY) + 1;
-        rasteriseTriangleInBin16x16(st, fullRect, m_target, &RendererFacade::shaderCallback, &shading);
+        return st;
     }
 
     RenderTarget m_target {}; ///< Bound offscreen multisample target.

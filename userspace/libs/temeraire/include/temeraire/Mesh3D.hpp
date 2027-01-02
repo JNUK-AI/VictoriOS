@@ -168,6 +168,18 @@ struct FragmentInput3D final {
 /// @satisfies TEM-005-04
 using FragmentShaderFn = LinearRgba (*)(const FragmentInput3D& input, const void* userData) noexcept;
 
+/// @brief Return whether every floating-point attribute of a `Vertex3D` is finite.
+/// @param vertex Source vertex to inspect.
+/// @return True when position, normal, tint, UVs, unlit, opacity, retroreflection, and switched are finite.
+/// @satisfies TEM-005-01
+[[nodiscard]] inline bool isFiniteVertex3D(const Vertex3D& vertex) noexcept
+{
+    return isFiniteVec3(vertex.position) && isFiniteVec3(vertex.normal) && isFiniteVec3(vertex.tint)
+        && (__builtin_isfinite(vertex.unlit) != 0) && (__builtin_isfinite(vertex.opacity) != 0)
+        && (__builtin_isfinite(vertex.uv.x) != 0) && (__builtin_isfinite(vertex.uv.y) != 0)
+        && (__builtin_isfinite(vertex.retroreflection) != 0) && (__builtin_isfinite(vertex.switched) != 0);
+}
+
 /// @brief Validate mesh vertex multiplicity, attribute finiteness, and invertibility of upper `3x3` transform.
 /// @param submission Draw submission to check.
 /// @param outNormalMat Output matrix receiving inverse-transpose upper `3x3` normal matrix.
@@ -180,11 +192,16 @@ using FragmentShaderFn = LinearRgba (*)(const FragmentInput3D& input, const void
         || ((submission.mesh.vertexCount % 3U) != 0U) || (!isFiniteMat4(submission.model))) {
         return Status::InvalidArgument;
     }
+    for (size_t i { 0U }; i < submission.mesh.vertexCount; ++i) {
+        if (!isFiniteVertex3D(submission.mesh.vertices[i])) {
+            return Status::InvalidArgument;
+        }
+    }
     const float* m { submission.model.m };
     const float c00 { (m[5] * m[10]) - (m[9] * m[6]) };
-    const float c01 { (m[8] * m[6]) - (m[4] * m[10]) };
-    const float c02 { (m[4] * m[9]) - (m[8] * m[5]) };
-    const float det { (m[0] * c00) + (m[1] * c01) + (m[2] * c02) };
+    const float c10 { (m[8] * m[6]) - (m[4] * m[10]) };
+    const float c20 { (m[4] * m[9]) - (m[8] * m[5]) };
+    const float det { (m[0] * c00) + (m[1] * c10) + (m[2] * c20) };
     if ((!(__builtin_isfinite(det) != 0)) || (__builtin_fabsf(det) <= 1.0e-8F)) {
         return Status::InvalidArgument;
     }
@@ -192,13 +209,13 @@ using FragmentShaderFn = LinearRgba (*)(const FragmentInput3D& input, const void
         const float invDet { 1.0F / det };
         Mat4 nm { Mat4::identity() };
         nm.m[0]  = c00 * invDet;
-        nm.m[4]  = c01 * invDet;
-        nm.m[8]  = c02 * invDet;
-        nm.m[1]  = ((m[9] * m[2]) - (m[1] * m[10])) * invDet;
+        nm.m[1]  = c10 * invDet;
+        nm.m[2]  = c20 * invDet;
+        nm.m[4]  = ((m[9] * m[2]) - (m[1] * m[10])) * invDet;
         nm.m[5]  = ((m[0] * m[10]) - (m[8] * m[2])) * invDet;
-        nm.m[9]  = ((m[8] * m[1]) - (m[0] * m[9])) * invDet;
-        nm.m[2]  = ((m[1] * m[6]) - (m[5] * m[2])) * invDet;
-        nm.m[6]  = ((m[4] * m[2]) - (m[0] * m[6])) * invDet;
+        nm.m[6]  = ((m[8] * m[1]) - (m[0] * m[9])) * invDet;
+        nm.m[8]  = ((m[1] * m[6]) - (m[5] * m[2])) * invDet;
+        nm.m[9]  = ((m[4] * m[2]) - (m[0] * m[6])) * invDet;
         nm.m[10] = ((m[0] * m[5]) - (m[4] * m[1])) * invDet;
 
         *outNormalMat = nm;
@@ -235,5 +252,16 @@ using FragmentShaderFn = LinearRgba (*)(const FragmentInput3D& input, const void
 /// @satisfies TEM-005-04
 void rasteriseTriangleInBin16x16(const ScreenTriangle3D& tri, const TileRect& binOrigin, RenderTarget& target,
     FragmentShaderFn shader, const void* userData) noexcept;
+
+/// @brief Rasterise one translucent screen triangle blending premultiplied linear over destination without depth
+/// writes.
+/// @param tri Projected translucent triangle.
+/// @param binOrigin Micro-tile top-left pixel coordinates `(x, y)`.
+/// @param target Bound render target.
+/// @param shader Typed fragment shader callback (or `nullptr` for vertex tint).
+/// @param userData Opaque shader parameter struct pointer.
+/// @satisfies TEM-005-04
+void rasteriseTranslucentTriangleInBin16x16(const ScreenTriangle3D& tri, const TileRect& binOrigin,
+    RenderTarget& target, FragmentShaderFn shader, const void* userData) noexcept;
 
 } // namespace temeraire

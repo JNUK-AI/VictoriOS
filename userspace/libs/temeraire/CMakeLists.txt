@@ -72,13 +72,20 @@ option(VICTORIOS_LIBS_BUILD_TESTS "Build library GTest suites" ON)
 include(CTest)
 if(BUILD_TESTING AND VICTORIOS_LIBS_BUILD_TESTS)
     find_package(GTest REQUIRED)
+    add_library(temeraire_mock_opencl SHARED
+        tests/MockOpenClIcd.cpp
+    )
+    target_link_libraries(temeraire_mock_opencl PRIVATE opencl)
+    target_compile_options(temeraire_mock_opencl PRIVATE -Wall -Wextra -Wpedantic -Werror -Werror=switch)
     add_executable(temeraire_tests
         tests/TemeraireTest.cpp
     )
-    target_link_libraries(temeraire_tests PRIVATE temeraire GTest::gtest_main)
+    add_dependencies(temeraire_tests temeraire_mock_opencl)
+    target_link_libraries(temeraire_tests PRIVATE temeraire GTest::gtest_main ${CMAKE_DL_LIBS})
     target_compile_options(temeraire_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -Werror=switch)
     target_compile_definitions(temeraire_tests PRIVATE
         TEMERAIRE_KERNEL_FILE="${TEMERAIRE_CL_KERNEL}"
+        TEMERAIRE_MOCK_OPENCL_LIB="$<TARGET_FILE:temeraire_mock_opencl>"
     )
     add_test(NAME temeraire_tests COMMAND temeraire_tests)
     set_tests_properties(temeraire_tests PROPERTIES LABELS "unit")

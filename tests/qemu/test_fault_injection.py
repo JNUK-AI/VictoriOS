@@ -450,8 +450,8 @@ def _check_profile_tar(
 ) -> bool:
     """Check etc/edac.conf and etc/redundancy.conf entries inside a profile tarball."""
     with tarfile.open(tar_path, "r:*") as tar:
-        edac_text = tar.extractfile("etc/edac.conf").read().decode("utf-8")
-        red_text = tar.extractfile("etc/redundancy.conf").read().decode("utf-8")
+        edac_text = tar.extractfile("etc/edac.conf").read().decode("utf-8")  # clean-allow: PY_ARCHIVE_PATH_TRAVERSAL
+        red_text = tar.extractfile("etc/redundancy.conf").read().decode("utf-8")  # clean-allow: PY_ARCHIVE_PATH_TRAVERSAL
     for token in edac_tokens:
         if token not in edac_text:
             print(f"Profile {profile} missing {token!r} in etc/edac.conf", file=sys.stderr)
@@ -546,9 +546,9 @@ def _build_fault_inject_ramdisk(src_tar: pathlib.Path, dst_tar: pathlib.Path, cf
     with tarfile.open(src_tar, "r:*") as zin, tarfile.open(
         fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT, bufsize=512
     ) as zout:
-        edac_payload = _disable_edac_scrub(zin.extractfile("etc/edac.conf").read()) if disable_scrub else None
+        edac_payload = _disable_edac_scrub(zin.extractfile("etc/edac.conf").read()) if disable_scrub else None  # clean-allow: PY_ARCHIVE_PATH_TRAVERSAL
         red_payload = _configure_redundancy_timeouts(
-            zin.extractfile("etc/redundancy.conf").read(),
+            zin.extractfile("etc/redundancy.conf").read(),  # clean-allow: PY_ARCHIVE_PATH_TRAVERSAL
             bool(cfg["tight_heartbeat"]),
             int(cfg["inflight_ticks"]),
             net_group if isinstance(net_group, tuple) else None,

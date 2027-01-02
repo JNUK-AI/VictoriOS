@@ -104,6 +104,47 @@ public:
     /// @brief Construct an empty command list with identity transform and full-canvas scissor.
     CommandList2D() noexcept = default;
 
+    /// @brief Destroy the command list.
+    ~CommandList2D() noexcept = default;
+
+    /// @brief Copy-construct a command list and rebind every command edge slice into local storage.
+    /// @param other Source command list to copy.
+    CommandList2D(const CommandList2D& other) noexcept
+    {
+        copyFromAndRebind(other);
+    }
+
+    /// @brief Copy-assign a command list and rebind every command edge slice into local storage.
+    /// @param other Source command list to copy.
+    /// @return Reference to `*this`.
+    CommandList2D& operator=(const CommandList2D& other) noexcept
+    {
+        if (this != &other) {
+            copyFromAndRebind(other);
+        }
+        return *this;
+    }
+
+    /// @brief Move-construct a command list by rebinding edge slices and resetting `other`.
+    /// @param other Source command list left empty after move.
+    CommandList2D(CommandList2D&& other) noexcept
+    {
+        copyFromAndRebind(other);
+        other.reset();
+    }
+
+    /// @brief Move-assign a command list by rebinding edge slices and resetting `other`.
+    /// @param other Source command list left empty after move.
+    /// @return Reference to `*this`.
+    CommandList2D& operator=(CommandList2D&& other) noexcept
+    {
+        if (this != &other) {
+            copyFromAndRebind(other);
+            other.reset();
+        }
+        return *this;
+    }
+
     /// @brief Clear all commands and reset the state stack.
     void reset() noexcept
     {
@@ -255,6 +296,37 @@ public:
     }
 
 private:
+    /// @brief Copy recorded state and rebind each command's edge pointer into `m_edgePool`.
+    /// @param other Source command list.
+    void copyFromAndRebind(const CommandList2D& other) noexcept
+    {
+        const size_t safeEdges { (other.m_edgeCount <= kMaxPathEdges) ? other.m_edgeCount : kMaxPathEdges };
+        for (size_t i { 0U }; i < safeEdges; ++i) {
+            m_edgePool[i] = other.m_edgePool[i];
+        }
+        m_edgeCount = safeEdges;
+        const size_t safeCmds { (other.m_commandCount <= kMaxDrawCommands2D) ? other.m_commandCount
+                                                                             : kMaxDrawCommands2D };
+        size_t offset { 0U };
+        for (size_t i { 0U }; i < safeCmds; ++i) {
+            DrawCommand2D cmd { other.m_commands[i] };
+            const size_t avail { (offset <= m_edgeCount) ? (m_edgeCount - offset) : 0U };
+            const size_t clamped { (cmd.edgeCount <= avail) ? cmd.edgeCount : avail };
+            cmd.edges     = (clamped > 0U) ? &m_edgePool[offset] : nullptr;
+            cmd.edgeCount = clamped;
+            m_commands[i] = cmd;
+            offset += clamped;
+        }
+        m_commandCount = safeCmds;
+        const size_t safeDepth { (other.m_stackDepth <= kMaxStateStackDepth) ? other.m_stackDepth
+                                                                             : kMaxStateStackDepth };
+        for (size_t i { 0U }; i < safeDepth; ++i) {
+            m_stack[i] = other.m_stack[i];
+        }
+        m_stackDepth = safeDepth;
+        m_current    = other.m_current;
+    }
+
     /// @brief Check that both transformed endpoints of a flattened edge are finite.
     /// @param p0 Edge start point.
     /// @param p1 Edge end point.

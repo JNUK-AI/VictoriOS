@@ -68,6 +68,7 @@ package TemeraireRequirements {
         requirement <'TEM-002-02'> renderTarget : RenderTargetReq;
         requirement <'TEM-002-03'> damageTracker : DamageTrackerReq;
         requirement <'TEM-002-04'> targetBlit : TargetBlitReq;
+        requirement <'TEM-002-05'> halfFloatSurface : HalfFloatSurfaceAccessReq;
     }
 
     requirement def <'TEM-002-01'> MultiRegionSurfaceReq {
@@ -106,6 +107,16 @@ package TemeraireRequirements {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 001";
             clause = "TEM-002-04";
+            normType = "shall";
+        }
+    }
+
+    requirement def <'TEM-002-05'> HalfFloatSurfaceAccessReq {
+        doc /* The surface view shall read and write 64-bit half-float pixels across 8-byte-aligned segments without cross-segment straddling. */
+        @NormativeRef {
+            'standard' = "VictoriOS Temeraire Implementation Plan";
+            volume = "Phase 001";
+            clause = "TEM-002-05";
             normType = "shall";
         }
     }

@@ -85,7 +85,7 @@ def _build_mce_ramdisk(base_tar: pathlib.Path, out_tar: pathlib.Path) -> None:
         for member in src.getmembers():
             if member.name.lstrip("./") in skipped:
                 continue
-            handle = src.extractfile(member) if member.isfile() else None
+            handle = src.extractfile(member) if member.isfile() else None  # clean-allow: PY_ARCHIVE_PATH_TRAVERSAL
             dst.addfile(member, handle)
         _add_tar_bytes(dst, "etc/skip_selftests", b"\n", 0o644)
         _add_tar_bytes(dst, "etc/init.sh", INIT_SCRIPT, 0o755)

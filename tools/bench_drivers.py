@@ -115,7 +115,7 @@ def build_driver_ramdisk(
         for member in zin.getmembers():
             if member.name.lstrip("./") in skipped:
                 continue
-            zout.addfile(member, zin.extractfile(member) if member.isfile() else None)
+            zout.addfile(member, zin.extractfile(member) if member.isfile() else None)  # clean-allow: PY_ARCHIVE_PATH_TRAVERSAL
         _append_tar_file(zout, "bin/driver_bench", bench_bytes, 0o755)
         _append_tar_file(zout, "etc/init.sh", init_script, 0o755)
         if skip_selftests:

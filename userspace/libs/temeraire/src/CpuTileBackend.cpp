@@ -88,6 +88,9 @@ Status executeSolidBlendTiles(
         }
         const WorkerTileQueue& q { partition.queues[w] };
         for (size_t i { 0U }; i < q.count; ++i) {
+            if (i >= kMaxTileCount) {
+                break;
+            }
             blendOneTile(target, q.tiles[i], src, useSimd);
         }
     }

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Z3 SMT proof for Temeraire R2 flattening bounds, mitre fallback, and winding coverage."""
+"""Z3 SMT specification checks for Temeraire R2 curves, mitre fallback, and hole bridging.
+
+Note: These Z3 models verify mathematical specifications and boundary invariants.
+C++23 implementation correctness is checked separately by ESBMC, ASan/UBSan, and GTest.
+"""
 
 from __future__ import annotations
 
@@ -28,32 +32,39 @@ def check_sat(name: str, expr: z3.BoolRef) -> None:
 
 
 def main() -> int:
-    """Prove curve segment clamping, mitre-limit safety, and coverage interval bounds."""
+    """Verify curve capping, mitre-limit bevel length, hole-bridged triangle count, and stops."""
     est = z3.Int("est")
     segs = z3.If(est < 1, 1, z3.If(est > K_MAX_CURVE_SEGMENTS, K_MAX_CURVE_SEGMENTS, est))
     prove_unsat("curve_segments_bounded_1_to_64", z3.And(segs >= 1, segs <= K_MAX_CURVE_SEGMENTS))
     check_sat("witness_curve_capped", z3.And(est == 200, segs == K_MAX_CURVE_SEGMENTS))
     check_sat("mutant_unbounded_curve_segments", est > K_MAX_CURVE_SEGMENTS)
 
-    # Mitre fallback emits bevel when ratio exceeds mitre_limit.
+    half_width = z3.Real("half_width")
     mitre_limit = z3.Real("mitre_limit")
     ratio = z3.Real("ratio")
-    valid_mitre = z3.And(mitre_limit >= 1, ratio >= 1)
-    use_mitre = ratio <= mitre_limit
-    prove_unsat("mitre_extent_bounded", z3.Implies(z3.And(valid_mitre, use_mitre), ratio <= mitre_limit))
-    check_sat("witness_acute_falls_back_to_bevel", z3.And(valid_mitre, ratio > mitre_limit))
+    eff_ratio = z3.If(ratio <= mitre_limit, ratio, 1)
+    offset = eff_ratio * half_width
+    valid_mitre = z3.And(half_width > 0, mitre_limit >= 1, ratio >= 1)
+    prove_unsat("mitre_offset_bounded_by_limit", z3.Implies(valid_mitre, offset <= mitre_limit * half_width))
+    check_sat("mutant_unclamped_mitre_exceeds_limit", z3.And(valid_mitre, ratio * half_width > mitre_limit * half_width))
 
-    # Triangulation emits at most n - 2 planar triangles for an n-vertex ring.
-    n = z3.Int("n")
-    prove_unsat("ear_clip_triangle_count", z3.Implies(z3.And(n >= 3, n <= 32), z3.And(n - 2 >= 1, n - 2 <= 30)))
+    outer_n = z3.Int("outer_n")
+    hole_n = z3.Int("hole_n")
+    merged_n = outer_n + hole_n + 2
+    tri_count = merged_n - 2
+    ring_ok = z3.And(outer_n >= 3, hole_n >= 3, outer_n <= 64, hole_n <= 64)
+    prove_unsat("hole_bridged_triangle_count", z3.Implies(ring_ok, tri_count == outer_n + hole_n))
+    check_sat("witness_glyph_o_eight_tris", z3.And(outer_n == 4, hole_n == 4, tri_count == 8))
+    check_sat("mutant_independent_clip_fills_hole", z3.And(outer_n == 4, hole_n == 4, (outer_n - 2) + (hole_n - 2) == 4, 4 != tri_count))
 
-    # Winding coverage clamped to [0, 1] and gradient stop count in [0, 8].
     winding = z3.Real("winding")
     cov = z3.If(winding < 0, 0, z3.If(winding > 1, 1, winding))
     prove_unsat("winding_coverage_unit", z3.And(cov >= 0, cov <= 1))
-    stops = z3.Int("stops")
-    prove_unsat("gradient_stops_bounded", z3.Implies(z3.And(stops >= 0, stops <= K_MAX_GRADIENT_STOPS), stops <= 8))
-    print("All Z3 SMT proofs for Temeraire R2 passed.")
+    req_stops = z3.Int("req_stops")
+    stored_stops = z3.If(req_stops < 0, 0, z3.If(req_stops > K_MAX_GRADIENT_STOPS, K_MAX_GRADIENT_STOPS, req_stops))
+    prove_unsat("gradient_stop_index_safe", z3.And(stored_stops >= 0, stored_stops <= K_MAX_GRADIENT_STOPS))
+    check_sat("mutant_unclamped_stop_overflow", req_stops > K_MAX_GRADIENT_STOPS)
+    print("All Z3 SMT specification checks for Temeraire R2 passed.")
     return 0
 
 

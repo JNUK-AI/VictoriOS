@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-004",
+  "project": "victorios",
+  "observed_revision": "be1b396ff4797d2fd7ce7fe0608416753c06c7a5",
+  "vanguard_revision": "421a0549c8693259ba3c6b078629bd6363181f28",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "Rgba16Float surfaces use 8 bytes per pixel with 64-bit encoding, decoding, addressing, and blit operations across aligned multi-region segments.",
+  "actual_behaviour": "MultiRegionSurface hardcoded 4 bytes per pixel, encodeLinearToFormat fell through to RGBA8 encoding for Rgba16Float, and TargetBlit wrote 32-bit words; ENUM_COVERAGE_IN_FORMAL_MODEL missed implicit enum class ordinals.",
+  "reproduction": "Configure a MultiRegionSurface with PixelFormat::Rgba16Float and blit HDR values > 1.0F at be1b396.",
+  "severity": "high",
+  "violated_obligation": "TEM-002-05",
+  "primary_cause": "ESC-MODEL",
+  "secondary_causes": [
+    "ESC-TEST",
+    "ESC-ENFORCE"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "prevented",
+  "disposition_rationale": "Added bytesPerPixel, floatToHalf, encodeLinearToRgba16Float, readSurfacePixel64, writeSurfacePixel64, and TargetBlit 64-bit dispatch bound to TEM-002-05, and upgraded Vanguard ENUM_COVERAGE_IN_FORMAL_MODEL to handle implicit enum ordinals.",
+  "correction_ref": "userspace/libs/temeraire/include/temeraire/MultiRegionSurface.hpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/include/temeraire/Colour.hpp",
+    "userspace/libs/temeraire/include/temeraire/MultiRegionSurface.hpp",
+    "userspace/libs/temeraire/src/ColourLut.cpp",
+    "userspace/libs/temeraire/src/TargetBlit.cpp",
+    "userspace/libs/temeraire/verification/smt/foundation_proof.py"
+  ]
+}

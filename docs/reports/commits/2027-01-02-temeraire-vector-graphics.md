@@ -3,7 +3,8 @@
 ## Executive Summary
 
 This change delivers `userspace/libs/temeraire/` across all six planned implementation phases (`R1` through `R6`).
-`Temeraire` gives VictoriOS a formally verified, stateless, tile-based hosted C++23 vector and scene rendering library without porting `OpenGL` or `Vulkan`.
+`Temeraire` gives VictoriOS a stateless, tile-based hosted C++23 vector and scene rendering library without porting `OpenGL` or `Vulkan`.
+`Z3` `SMT` and `TLA+` models check mathematical and lifecycle specifications, while `ESBMC`, sanitisers, `libFuzzer`, and `GTest` verify bounded C++23 code.
 The library provides segmented `64x64` dirty-tile surfaces for `Dreadnought` and physically based rendering (`PBR`), multisampling, entity picking, and signage for `Orion`.
 It adds `0 B` to the Ring-0 trusted computing base (`TCB`) and keeps zero back-dependencies on core operating system headers.
 All unit, sanitiser, fuzzer, coverage, formatting, `ASD-STE100`, code-standards, `SysML` v2, `Z3`, `TLA+`, and `ESBMC` gates pass.
@@ -78,15 +79,15 @@ Adversarial review, sanitiser runs, and formal verification caught and fixed eig
 
 ## Verification evidence
 
-- **Unit tests (`temeraire_tests`):** Passed `15/15` tests across `R1`..`R6` in `0.05 s` with release `-O3`.
-- **Sanitisers and fuzzer:** Passed `15/15` tests under `ASan`, `UBSan`, and unsigned-integer-overflow; `fuzz_temeraire` passed `5000` runs with `37 MB` peak `RSS`.
-- **Static Podman `pre-commit` gates:** Passed `format` (`928` files), `ste100` (`1118` files), `code-standards` (`122` Python and `573` C++23 files, `0` findings), and `dag`.
-- **Traceability and hygiene:** Verified `83` `SysML` v2 files via `syster`, `1823` requirements, and `796` files (`9586` symbols, `0` orphans).
-- **Proof hygiene:** Audited `76` `SMT` scripts, `130` `BMC` harnesses, and `46` `TLA+` specifications with zero waivers.
-- **Local `Temeraire` formal proofs (`15/15`):** Passed all `5` `Z3` `SMT` scripts (`0.118–0.135 s`), `4` `TLA+`/`TLC` models (`1.010–1.099 s`), and `6` `ESBMC` harnesses with `VANGUARD_VACUITY_PROBE` (`2.476–8.838 s`).
+- **Unit tests (`temeraire_tests`):** Verify 2D/3D rendering, `Rgba16Float` surfaces, hole-bridged glyphs, translucent blending, inverse-transpose normals, and mock `OpenCL` parity.
+- **Sanitisers and fuzzer:** Pass under `ASan`, `UBSan`, and unsigned-integer-overflow; `fuzz_temeraire` passes `5000` runs within the `RSS` ceiling.
+- **Static gates:** Pass `format`, `ste100`, `code-standards` (including `MISRA-M23-046` and `MISRA-M23-047`), and `dag`.
+- **Traceability and hygiene:** Validate `SysML` v2 models via `syster`, requirement citations, zero orphan symbols, and `SMT_INLINE_TAUTOLOGY` proof hygiene.
+- **Specification and bounded C++23 checks:** `Z3` `SMT` and `TLA+`/`TLC` check specification invariants; `ESBMC` harnesses with `VANGUARD_VACUITY_PROBE` check bounded C++23 paths.
 
 ## Risks and limits
 
-`OpenClTileBackend.cpp` probes the runtime `OpenCL` `ICD` loader dynamically and falls back deterministically to CPU `SIMD4` when no device is present.
+`OpenClTileBackend.cpp` owns real `OpenCL` 1.2 context, queue, program, kernel, and buffer handles and dispatches `temeraire_shade_tile2d` when an `ICD` device exists.
+When no `OpenCL` platform or device is available, `OpenClTileBackend.cpp` releases partial handles and falls back deterministically to CPU `SIMD4`.
 Out-of-tree integration into `../Dreadnought` and `../Orion` remains outside this initial VictoriOS landing commit.
 Re-run the pinned Podman verification container after changing public headers, `SysML` models, or proof harnesses.

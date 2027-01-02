@@ -5,131 +5,230 @@
 
 namespace temeraire {
 
-/// @brief Test whether two translucent entries overlap in depth range and screen bounds.
-/// @param a First entry.
-/// @param b Second entry.
-/// @return True when splitting can improve back-to-front ordering.
+/// @brief Translucent triangle splitting and back-to-front sorting helper class.
 /// @satisfies TEM-006-02
-static bool entriesPotentiallyIntersect(const TranslucentEntry& a, const TranslucentEntry& b) noexcept
-{
-    const bool overlapXY { (a.triangle.maxX >= b.triangle.minX) && (a.triangle.minX <= b.triangle.maxX)
-        && (a.triangle.maxY >= b.triangle.minY) && (a.triangle.minY <= b.triangle.maxY) };
-    if (!overlapXY) {
-        return false;
+class TranslucentBatchBuilder final {
+public:
+    /// @brief Build a split and back-to-front sorted translucent triangle batch.
+    /// @param input Borrowed translucent input entries.
+    /// @param inputCount Entry count in `input`.
+    /// @param outBatch Destination bounded batch.
+    /// @return `Status::Ok`, `Status::InvalidArgument`, or `Status::OutOfBounds`.
+    [[nodiscard]] static Status build(
+        const TranslucentEntry* input, size_t inputCount, TranslucentBatch& outBatch) noexcept
+    {
+        outBatch.count     = 0U;
+        outBatch.drawCount = 0U;
+        if ((input == nullptr) && (inputCount > 0U)) {
+            return Status::InvalidArgument;
+        }
+        Status st { Status::Ok };
+        for (size_t i { 0U }; i < inputCount; ++i) {
+            if (outBatch.count >= kMaxTranslucentSplits) {
+                st = Status::OutOfBounds;
+                break;
+            }
+            outBatch.entries[outBatch.count] = input[i];
+            ++outBatch.count;
+        }
+        const size_t acceptedDraws { outBatch.count };
+        splitIntersectingEntries(outBatch);
+        for (size_t i { 1U }; i < outBatch.count; ++i) {
+            const TranslucentEntry key { outBatch.entries[i] };
+            size_t j { i };
+            while ((j > 0U) && (outBatch.entries[j - 1U].centreDepthM < key.centreDepthM)) {
+                outBatch.entries[j] = outBatch.entries[j - 1U];
+                --j;
+            }
+            outBatch.entries[j] = key;
+        }
+        outBatch.drawCount = acceptedDraws;
+        return st;
     }
-    float aMin { a.triangle.ndcDepth[0] };
-    float aMax { aMin };
-    float bMin { b.triangle.ndcDepth[0] };
-    float bMax { bMin };
-    for (size_t i { 1U }; i < 3U; ++i) {
-        aMin = (a.triangle.ndcDepth[i] < aMin) ? a.triangle.ndcDepth[i] : aMin;
-        aMax = (a.triangle.ndcDepth[i] > aMax) ? a.triangle.ndcDepth[i] : aMax;
-        bMin = (b.triangle.ndcDepth[i] < bMin) ? b.triangle.ndcDepth[i] : bMin;
-        bMax = (b.triangle.ndcDepth[i] > bMax) ? b.triangle.ndcDepth[i] : bMax;
+
+private:
+    /// @brief Clamp a float coordinate safely into `[-16384, 16384]` before `int32_t` cast.
+    /// @param v Candidate floating coordinate.
+    /// @return Clamped integer coordinate.
+    [[nodiscard]] static constexpr int32_t clampTriCoord(float v) noexcept
+    {
+        if (!((v >= -16384.0F) && (v <= 16384.0F))) {
+            return (v > 16384.0F) ? 16384 : ((v < -16384.0F) ? -16384 : 0);
+        }
+        return static_cast<int32_t>(v);
     }
-    return (aMax > bMin) && (bMax > aMin);
-}
 
-/// @brief Compute midpoint between two screen vertices for deterministic triangle subdivision.
-/// @param a First triangle vertex.
-/// @param b Second triangle vertex.
-/// @return Midpoint interpolated `ClipVertex3D`.
-/// @satisfies TEM-006-02
-static ClipVertex3D midpointAttr(const ClipVertex3D& a, const ClipVertex3D& b) noexcept
-{
-    return ClipVertex3D {
-        Vec4 { (a.clip.x + b.clip.x) * 0.5F, (a.clip.y + b.clip.y) * 0.5F, (a.clip.z + b.clip.z) * 0.5F,
-            (a.clip.w + b.clip.w) * 0.5F },
-        normaliseVec3((a.normal + b.normal) * 0.5F),
-        (a.worldPos + b.worldPos) * 0.5F,
-        (a.tint + b.tint) * 0.5F,
-        (a.unlit + b.unlit) * 0.5F,
-        (a.opacity + b.opacity) * 0.5F,
-        Vec2 { (a.uv.x + b.uv.x) * 0.5F, (a.uv.y + b.uv.y) * 0.5F },
-        a.detailLayer,
-        (a.retroreflection + b.retroreflection) * 0.5F,
-        (a.switched + b.switched) * 0.5F,
-    };
-}
+    /// @brief Recompute tight integer screen bounds on a triangle record.
+    /// @param tri Screen triangle updated in place.
+    static void recomputeTriangleBounds(ScreenTriangle3D& tri) noexcept
+    {
+        float loX { tri.screenPos[0].x };
+        float hiX { loX };
+        float loY { tri.screenPos[0].y };
+        float hiY { loY };
+        for (size_t i { 1U }; i < 3U; ++i) {
+            loX = (tri.screenPos[i].x < loX) ? tri.screenPos[i].x : loX;
+            hiX = (tri.screenPos[i].x > hiX) ? tri.screenPos[i].x : hiX;
+            loY = (tri.screenPos[i].y < loY) ? tri.screenPos[i].y : loY;
+            hiY = (tri.screenPos[i].y > hiY) ? tri.screenPos[i].y : hiY;
+        }
+        tri.minX = clampTriCoord(loX) - 1;
+        tri.minY = clampTriCoord(loY) - 1;
+        tri.maxX = clampTriCoord(hiX) + 1;
+        tri.maxY = clampTriCoord(hiY) + 1;
+    }
 
-/// @brief Subdivide one translucent entry along edge `0 -> 1` into two halves.
-/// @param src Entry to subdivide.
-/// @param outA First half output.
-/// @param outB Second half output.
-/// @satisfies TEM-006-02
-static void splitEntryInHalf(const TranslucentEntry& src, TranslucentEntry& outA, TranslucentEntry& outB) noexcept
-{
-    const ScreenTriangle3D& t { src.triangle };
-    const Vec2 midPt { (t.screenPos[0].x + t.screenPos[1].x) * 0.5F, (t.screenPos[0].y + t.screenPos[1].y) * 0.5F };
-    const float midD { (t.ndcDepth[0] + t.ndcDepth[1]) * 0.5F };
-    const float midInvW { (t.invW[0] + t.invW[1]) * 0.5F };
-    const ClipVertex3D midA { midpointAttr(t.attrs[0], t.attrs[1]) };
-    outA                       = src;
-    outA.triangle.screenPos[1] = midPt;
-    outA.triangle.ndcDepth[1]  = midD;
-    outA.triangle.invW[1]      = midInvW;
-    outA.triangle.attrs[1]     = midA;
-    outA.centreDepthM          = (midA.worldPos.z + t.attrs[0].worldPos.z + t.attrs[2].worldPos.z) / 3.0F;
+    /// @brief Test whether two translucent entries overlap in depth range and screen bounds.
+    /// @param a First entry.
+    /// @param b Second entry.
+    /// @return True when splitting can improve back-to-front ordering.
+    [[nodiscard]] static bool entriesPotentiallyIntersect(const TranslucentEntry& a, const TranslucentEntry& b) noexcept
+    {
+        const bool overlapXY { (a.triangle.maxX >= b.triangle.minX) && (a.triangle.minX <= b.triangle.maxX)
+            && (a.triangle.maxY >= b.triangle.minY) && (a.triangle.minY <= b.triangle.maxY) };
+        if (!overlapXY) {
+            return false;
+        }
+        float aMin { a.triangle.ndcDepth[0] };
+        float aMax { aMin };
+        float bMin { b.triangle.ndcDepth[0] };
+        float bMax { bMin };
+        for (size_t i { 1U }; i < 3U; ++i) {
+            aMin = (a.triangle.ndcDepth[i] < aMin) ? a.triangle.ndcDepth[i] : aMin;
+            aMax = (a.triangle.ndcDepth[i] > aMax) ? a.triangle.ndcDepth[i] : aMax;
+            bMin = (b.triangle.ndcDepth[i] < bMin) ? b.triangle.ndcDepth[i] : bMin;
+            bMax = (b.triangle.ndcDepth[i] > bMax) ? b.triangle.ndcDepth[i] : bMax;
+        }
+        return (aMax > bMin) && (bMax > aMin);
+    }
 
-    outB                       = src;
-    outB.triangle.screenPos[0] = midPt;
-    outB.triangle.ndcDepth[0]  = midD;
-    outB.triangle.invW[0]      = midInvW;
-    outB.triangle.attrs[0]     = midA;
-    outB.centreDepthM          = (midA.worldPos.z + t.attrs[1].worldPos.z + t.attrs[2].worldPos.z) / 3.0F;
-}
+    /// @brief Compute midpoint between two clip vertices for deterministic triangle subdivision.
+    /// @param a First triangle vertex.
+    /// @param b Second triangle vertex.
+    /// @return Midpoint interpolated `ClipVertex3D`.
+    [[nodiscard]] static ClipVertex3D midpointAttr(const ClipVertex3D& a, const ClipVertex3D& b) noexcept
+    {
+        return ClipVertex3D {
+            Vec4 { (a.clip.x + b.clip.x) * 0.5F, (a.clip.y + b.clip.y) * 0.5F, (a.clip.z + b.clip.z) * 0.5F,
+                (a.clip.w + b.clip.w) * 0.5F },
+            normaliseVec3((a.normal + b.normal) * 0.5F),
+            (a.worldPos + b.worldPos) * 0.5F,
+            (a.tint + b.tint) * 0.5F,
+            (a.unlit + b.unlit) * 0.5F,
+            (a.opacity + b.opacity) * 0.5F,
+            Vec2 { (a.uv.x + b.uv.x) * 0.5F, (a.uv.y + b.uv.y) * 0.5F },
+            a.detailLayer,
+            (a.retroreflection + b.retroreflection) * 0.5F,
+            (a.switched + b.switched) * 0.5F,
+        };
+    }
 
-/// @brief Split the first overlapping pair of entries inside `outBatch` when space permits.
-/// @param outBatch Translucent batch updated in place.
-/// @satisfies TEM-006-02
-static void trySplitFirstIntersection(TranslucentBatch& outBatch) noexcept
-{
-    const size_t initialCount { outBatch.count };
-    for (size_t i { 0U }; (i < initialCount) && (outBatch.count < kMaxTranslucentSplits); ++i) {
-        for (size_t j { i + 1U }; j < initialCount; ++j) {
-            if (entriesPotentiallyIntersect(outBatch.entries[i], outBatch.entries[j])) {
+    /// @brief Select the triangle edge with the largest depth span, tie-breaking by screen length.
+    /// @param tri Screen triangle.
+    /// @return Edge index `u` representing `(u, (u + 1) % 3)`.
+    [[nodiscard]] static size_t pickSplitEdge(const ScreenTriangle3D& tri) noexcept
+    {
+        size_t best { 0U };
+        float bestSpan { -1.0F };
+        float bestLen { -1.0F };
+        for (size_t u { 0U }; u < 3U; ++u) {
+            const size_t v { (u + 1U) % 3U };
+            const float span { __builtin_fabsf(tri.ndcDepth[u] - tri.ndcDepth[v]) };
+            const float dx { tri.screenPos[u].x - tri.screenPos[v].x };
+            const float dy { tri.screenPos[u].y - tri.screenPos[v].y };
+            const float lenSq { (dx * dx) + (dy * dy) };
+            if ((span > (bestSpan + 1.0e-6F)) || ((__builtin_fabsf(span - bestSpan) <= 1.0e-6F) && (lenSq > bestLen))) {
+                best     = u;
+                bestSpan = span;
+                bestLen  = lenSq;
+            }
+        }
+        return best;
+    }
+
+    /// @brief Update `entry.centreDepthM` from camera-space `clip.w` or reversed-Z depth delta.
+    /// @param src Original unsplit entry.
+    /// @param entry Split half updated in place.
+    static void updateHalfCentreDepth(const TranslucentEntry& src, TranslucentEntry& entry) noexcept
+    {
+        const ScreenTriangle3D& t { entry.triangle };
+        const float avgW { (t.attrs[0].clip.w + t.attrs[1].clip.w + t.attrs[2].clip.w) / 3.0F };
+        const bool nonUnitW { (__builtin_fabsf(t.attrs[0].clip.w - 1.0F) > 1.0e-4F)
+            || (__builtin_fabsf(t.attrs[1].clip.w - 1.0F) > 1.0e-4F)
+            || (__builtin_fabsf(t.attrs[2].clip.w - 1.0F) > 1.0e-4F) };
+        if (nonUnitW) {
+            entry.centreDepthM = avgW;
+            return;
+        }
+        const ScreenTriangle3D& s { src.triangle };
+        const float srcAvgD { (s.ndcDepth[0] + s.ndcDepth[1] + s.ndcDepth[2]) / 3.0F };
+        const float halfAvgD { (t.ndcDepth[0] + t.ndcDepth[1] + t.ndcDepth[2]) / 3.0F };
+        entry.centreDepthM = src.centreDepthM + (srcAvgD - halfAvgD);
+    }
+
+    /// @brief Subdivide one translucent entry along its steepest depth edge into two halves.
+    /// @param src Entry to subdivide.
+    /// @param outA First half output.
+    /// @param outB Second half output.
+    static void splitEntryInHalf(const TranslucentEntry& src, TranslucentEntry& outA, TranslucentEntry& outB) noexcept
+    {
+        const ScreenTriangle3D& t { src.triangle };
+        const size_t u { pickSplitEdge(t) };
+        const size_t v { (u + 1U) % 3U };
+        const Vec2 midPt { (t.screenPos[u].x + t.screenPos[v].x) * 0.5F, (t.screenPos[u].y + t.screenPos[v].y) * 0.5F };
+        const float midD { (t.ndcDepth[u] + t.ndcDepth[v]) * 0.5F };
+        const float midInvW { (t.invW[u] + t.invW[v]) * 0.5F };
+        const ClipVertex3D midA { midpointAttr(t.attrs[u], t.attrs[v]) };
+
+        outA                       = src;
+        outA.triangle.screenPos[v] = midPt;
+        outA.triangle.ndcDepth[v]  = midD;
+        outA.triangle.invW[v]      = midInvW;
+        outA.triangle.attrs[v]     = midA;
+        recomputeTriangleBounds(outA.triangle);
+        updateHalfCentreDepth(src, outA);
+
+        outB                       = src;
+        outB.triangle.screenPos[u] = midPt;
+        outB.triangle.ndcDepth[u]  = midD;
+        outB.triangle.invW[u]      = midInvW;
+        outB.triangle.attrs[u]     = midA;
+        recomputeTriangleBounds(outB.triangle);
+        updateHalfCentreDepth(src, outB);
+    }
+
+    /// @brief Split intersecting translucent entries across bounded passes up to `kMaxTranslucentSplits`.
+    /// @param outBatch Translucent batch updated in place.
+    static void splitIntersectingEntries(TranslucentBatch& outBatch) noexcept
+    {
+        const size_t initialCount { outBatch.count };
+        uint8_t wasSplit[kMaxTranslucentSplits] {};
+        for (size_t i { 0U }; (i < initialCount) && (outBatch.count < kMaxTranslucentSplits); ++i) {
+            if (wasSplit[i] != 0U) {
+                continue;
+            }
+            for (size_t j { i + 1U }; (j < initialCount) && (outBatch.count < kMaxTranslucentSplits); ++j) {
+                if (!entriesPotentiallyIntersect(outBatch.entries[i], outBatch.entries[j])) {
+                    continue;
+                }
                 TranslucentEntry a {};
                 TranslucentEntry b {};
                 splitEntryInHalf(outBatch.entries[i], a, b);
                 outBatch.entries[i]              = a;
                 outBatch.entries[outBatch.count] = b;
+                wasSplit[i]                      = 1U;
                 ++outBatch.count;
-                return;
+                break;
             }
         }
     }
-}
-/// @brief Implement `buildSortedTranslucentBatch`.
+};
 
+/// @brief Implement `buildSortedTranslucentBatch`.
 Status buildSortedTranslucentBatch(
     const TranslucentEntry* input, size_t inputCount, TranslucentBatch& outBatch) noexcept
 {
-    outBatch.count     = 0U;
-    outBatch.drawCount = 0U;
-    if ((input == nullptr) && (inputCount > 0U)) {
-        return Status::InvalidArgument;
-    }
-    Status st { Status::Ok };
-    for (size_t i { 0U }; i < inputCount; ++i) {
-        if (outBatch.count >= kMaxTranslucentSplits) {
-            st = Status::OutOfBounds;
-            break;
-        }
-        outBatch.entries[outBatch.count] = input[i];
-        ++outBatch.count;
-    }
-    trySplitFirstIntersection(outBatch);
-    for (size_t i { 1U }; i < outBatch.count; ++i) {
-        const TranslucentEntry key { outBatch.entries[i] };
-        size_t j { i };
-        while ((j > 0U) && (outBatch.entries[j - 1U].centreDepthM < key.centreDepthM)) {
-            outBatch.entries[j] = outBatch.entries[j - 1U];
-            --j;
-        }
-        outBatch.entries[j] = key;
-    }
-    outBatch.drawCount = outBatch.count;
-    return st;
+    return TranslucentBatchBuilder::build(input, inputCount, outBatch);
 }
 
 } // namespace temeraire

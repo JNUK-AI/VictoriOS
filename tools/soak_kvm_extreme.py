@@ -294,7 +294,7 @@ def _build_soak_ramdisk(src_tar: pathlib.Path, bench_elf: pathlib.Path, dst_tar:
         for member in zin.getmembers():
             if member.name.lstrip("./") in skipped:
                 continue
-            handle = zin.extractfile(member) if member.isfile() else None
+            handle = zin.extractfile(member) if member.isfile() else None  # clean-allow: PY_ARCHIVE_PATH_TRAVERSAL
             zout.addfile(member, handle)
         if overrides is not None:
             _add_tar_bytes(zout, "etc/edac.conf", overrides[0], 0o644)

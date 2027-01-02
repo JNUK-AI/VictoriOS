@@ -97,6 +97,7 @@ public:
         m_cursorVisible     = true;
         m_blitEnabled       = live;
         m_state             = ParseState::Ground;
+        m_utf8Len           = 0U;
         resetCsi();
         eraseGridRange(0U, 0U, m_cols, m_rows);
         if (m_blitEnabled && (m_fb != nullptr)) {
@@ -331,6 +332,66 @@ private:
         }
     }
 
+    /// @brief Decode one 3-byte `UTF-8` sequence (`U+2500..U+259F`) to an `ASCII` fallback glyph.
+    /// @param b0 First `UTF-8` byte.
+    /// @param b1 Second `UTF-8` byte.
+    /// @param b2 Third `UTF-8` byte.
+    /// @return Mapped printable `ASCII` character, or `'\0'` to ignore.
+    static constexpr char mapUtf8GlyphToAscii(uint8_t b0, uint8_t b1, uint8_t b2) noexcept
+    {
+        if (b0 != 0xE2U)
+            return '\0';
+        if (b1 == 0x94U) {
+            if ((b2 == 0x80U) || (b2 == 0x81U))
+                return '-';
+            if ((b2 == 0x82U) || (b2 == 0x83U))
+                return '|';
+            return '+';
+        }
+        if (b1 == 0x96U) {
+            static constexpr char kBlocks[7] = { '_', '.', ':', '-', '=', '+', '*' };
+            if ((b2 >= 0x81U) && (b2 <= 0x87U))
+                return kBlocks[b2 - 0x81U];
+            if ((b2 >= 0x91U) && (b2 <= 0x93U))
+                return '.';
+            return '#';
+        }
+        return '\0';
+    }
+
+    /// @brief Consume one `UTF-8` lead or continuation byte inside the `Ground` state.
+    /// @param u Unsigned byte value.
+    /// @return True when consumed as part of a `UTF-8` sequence, false to handle as `ASCII`.
+    bool consumeUtf8Byte(uint8_t u) noexcept
+    {
+        if (m_utf8Len > 0U) {
+            if ((u & 0xC0U) == 0x80U) {
+                m_utf8Buf[m_utf8Len++] = u;
+                if (m_utf8Len >= m_utf8Expected) {
+                    const char mapped
+                        = (m_utf8Expected == 3U) ? mapUtf8GlyphToAscii(m_utf8Buf[0], m_utf8Buf[1], u) : '\0';
+                    m_utf8Len = 0U;
+                    if (mapped != '\0')
+                        emitPrintable(mapped);
+                }
+                return true;
+            }
+            m_utf8Len = 0U;
+        }
+        if ((u >= 0xC2U) && (u <= 0xDFU)) {
+            m_utf8Expected = 2U;
+        } else if ((u >= 0xE0U) && (u <= 0xEFU)) {
+            m_utf8Expected = 3U;
+        } else if ((u >= 0xF0U) && (u <= 0xF4U)) {
+            m_utf8Expected = 4U;
+        } else {
+            return false;
+        }
+        m_utf8Buf[0] = u;
+        m_utf8Len    = 1U;
+        return true;
+    }
+
     /// @brief Handle one byte in the `Ground` parser state.
     /// @param ch Incoming byte.
     void processGroundByte(char ch) noexcept
@@ -450,10 +511,15 @@ private:
     }
 
     /// @brief Handle absolute positioning and save/restore cursor `CSI` finals.
-    /// @param finalByte `CSI` final command character (`H`, `f`, `s`, `u`).
+    /// @param finalByte `CSI` final command character (`G`, `H`, `f`, `s`, `u`).
     void executeCursorAbsOrSave(char finalByte) noexcept
     {
         switch (finalByte) {
+        case 'G': {
+            const uint32_t c = csiParamOr(0U, 1U) - 1U;
+            m_cursorCol      = c < m_cols ? c : (m_cols - 1U);
+            return;
+        }
         case 'H':
         case 'f':
             setCursorOneBased(csiParamOr(0U, 1U), csiParamOr(1U, 1U));
@@ -540,10 +606,13 @@ private:
     void processByte(char ch) noexcept
     {
         if (static_cast<uint8_t>(ch) == 0x1BU) {
-            m_state = ParseState::Esc;
+            m_state   = ParseState::Esc;
+            m_utf8Len = 0U;
             return;
         }
         if (m_state == ParseState::Ground) {
+            if (consumeUtf8Byte(static_cast<uint8_t>(ch)))
+                return;
             processGroundByte(ch);
             return;
         }
@@ -666,6 +735,12 @@ private:
     bool m_blitEnabled { false };
     /// @brief Active parser state.
     ParseState m_state { ParseState::Ground };
+    /// @brief Buffered `UTF-8` sequence bytes.
+    uint8_t m_utf8Buf[4] {};
+    /// @brief Number of buffered `UTF-8` bytes.
+    uint8_t m_utf8Len { 0U };
+    /// @brief Expected length of the active `UTF-8` sequence (`2..4`).
+    uint8_t m_utf8Expected { 0U };
     /// @brief Parsed numeric `CSI` parameters.
     uint32_t m_csiParams[kMaxCsiParams] {};
     /// @brief Count of valid entries in `m_csiParams`.

@@ -58,16 +58,18 @@ def patch_ramdisk(
     dst_tar: pathlib.Path,
     interactive: bool,
     skip_selftests: bool,
+    shell: str = "sh",
 ) -> None:
     """Repack the ramdisk with interactive shell and selftest control markers."""
+    exec_line = b"exec /bin/vsh\n" if shell == "vsh" else b"exec /bin/sh -i\n"
     init_script = (
         b"export PATH=/bin:/usr/bin\n"
         b"export HOME=/root\n"
         b"export TERM=vt100\n"
         b"export PS1='victorios# '\n"
         b"echo ''\n"
-        b"echo '=== victorios interactive shell (type exit or Ctrl-A X to quit) ==='\n"
-        b"exec /bin/sh -i\n"
+        b"echo '=== victorios interactive shell (vsh and vtop available in /bin; Ctrl-A X to quit) ==='\n"
+        + exec_line
     )
     buf = io.BytesIO()
     with tarfile.open(src_tar, "r:*") as zin, tarfile.open(
@@ -130,6 +132,12 @@ def add_display_args(parser: argparse.ArgumentParser) -> None:
         "--ironduke-rootfs",
         default="",
         help="Optional ironduke.cfg file installed to ::/EFI/VICTORIOS/ironduke.cfg on the ESP copy",
+    )
+    parser.add_argument(
+        "--shell",
+        choices=("sh", "vsh"),
+        default="sh",
+        help="Interactive shell launched by default (default: sh; use vsh for the modern shell)",
     )
 
 
@@ -225,6 +233,7 @@ def prepare_run_images(
             ramdisk_run,
             interactive=interactive,
             skip_selftests=skip_selftests,
+            shell=getattr(args, "shell", "sh"),
         )
         subprocess.run(
             ["mcopy", "-o", "-i", str(esp_run), str(ramdisk_run), "::/EFI/VICTORIOS/ramdisk.tar"],

@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <unordered_map>
 #include <utility>
 
@@ -55,6 +57,21 @@ namespace detail {
     return isJsonWs(ch) || (ch == ',') || (ch == ']') || (ch == '}');
 }
 
+/// @brief Reject leading whitespace, signs, and hex prefixes before `strtod`.
+/// @param[in] text Number literal bytes.
+/// @return True when `text` starts as a valid decimal JSON number.
+/// @throws None (noexcept).
+/// @satisfies JSON-005-03
+[[nodiscard]] bool isStrictJsonNumberPrefix(std::string_view text) noexcept
+{
+    if (text.empty() || (text.size() >= 128U))
+        return false;
+    const unsigned char first = static_cast<unsigned char>(text[0]);
+    if (((first < '0') || (first > '9')) && (first != '-'))
+        return false;
+    return !((text.size() >= 2U) && (text[0] == '0') && ((text[1] == 'x') || (text[1] == 'X')));
+}
+
 /// @brief Parses a complete RFC 8259 number literal into a double.
 /// @param[in] text Number literal bytes.
 /// @return Parsed finite double value, or `std::nullopt` on error.
@@ -62,11 +79,23 @@ namespace detail {
 /// @satisfies JSON-005-03
 [[nodiscard]] std::optional<double> parseNumberValue(std::string_view text) noexcept
 {
+#if defined(_LIBCPP_VERSION)
+    if (!isStrictJsonNumberPrefix(text))
+        return std::nullopt;
+    char buf[128] {};
+    std::memcpy(buf, text.data(), text.size());
+    char* end          = nullptr;
+    const double value = std::strtod(buf, &end);
+    if ((end != (buf + text.size())) || !std::isfinite(value))
+        return std::nullopt;
+    return value;
+#else
     double value         = 0.0;
     const auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
     if ((ec != std::errc {}) || (ptr != text.data() + text.size()) || !std::isfinite(value))
         return std::nullopt;
     return value;
+#endif
 }
 
 /// @brief Parses four hexadecimal digits into a 16-bit code unit.
@@ -733,34 +762,6 @@ private:
 };
 
 } // namespace detail
-
-/// @satisfies JSON-005-03
-std::string_view describeConstraintError(ConstraintErrorCode code) noexcept
-{
-    switch (code) {
-    case ConstraintErrorCode::InvalidSchema:
-        return "Invalid JSON Schema definition for constrained decoding";
-    case ConstraintErrorCode::UnsupportedSchema:
-        return "JSON Schema exceeds bounded constrained decoding limits";
-    case ConstraintErrorCode::MaxDepthExceeded:
-        return "JSON Schema nesting or $ref depth exceeded limit";
-    default:
-        return "Unknown JSON Schema constraint error";
-    }
-}
-
-/// @satisfies JSON-005-03
-JsonConstraint makeJsonObjectConstraint(std::size_t maxDepth)
-{
-    auto compiled = std::make_shared<JsonConstraint::CompiledSchema>();
-    detail::SchemaNode root;
-    root.kind            = detail::NodeKind::Object;
-    root.allowAdditional = true;
-    root.additionalNode  = detail::invalidNode;
-    compiled->rootNode   = 0;
-    compiled->nodes.push_back(std::move(root));
-    return JsonConstraint(std::move(compiled), maxDepth);
-}
 
 /// @satisfies JSON-005-03
 std::expected<JsonConstraint, ConstraintError> makeSchemaConstraint(const Value& schema, std::size_t maxDepth)

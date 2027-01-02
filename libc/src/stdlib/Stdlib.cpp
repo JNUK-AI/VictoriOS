@@ -195,6 +195,68 @@ extern "C" long double strtold(const char* nptr, char** endptr)
     return val;
 }
 
+/// @brief Convert string `nptr` to `long long` under `locale`.
+/// @param nptr Input numeric string.
+/// @param endptr Optional pointer receiving first unparsed byte.
+/// @param base Numeric radix (`0` or `2..36`).
+/// @param locale Locale handle (unused for C numeric parsing).
+/// @return Parsed `long long` integer.
+/// @satisfies POSIX-2024-C17-001-169
+extern "C" long long strtoll_l(const char* nptr, char** endptr, int base, void* locale)
+{
+    (void)locale;
+    return strtoll(nptr, endptr, base);
+}
+
+/// @brief Convert string `nptr` to `unsigned long long` under `locale`.
+/// @param nptr Input numeric string.
+/// @param endptr Optional pointer receiving first unparsed byte.
+/// @param base Numeric radix (`0` or `2..36`).
+/// @param locale Locale handle (unused for C numeric parsing).
+/// @return Parsed `unsigned long long` integer.
+/// @satisfies POSIX-2024-C17-001-169
+extern "C" unsigned long long strtoull_l(const char* nptr, char** endptr, int base, void* locale)
+{
+    (void)locale;
+    return strtoull(nptr, endptr, base);
+}
+
+/// @brief Convert string `nptr` to `float` under `locale`.
+/// @param nptr Input numeric string.
+/// @param endptr Optional pointer receiving first unparsed byte.
+/// @param locale Locale handle (unused for C numeric parsing).
+/// @return Parsed `float`.
+/// @satisfies POSIX-2024-C17-001-169
+extern "C" float strtof_l(const char* nptr, char** endptr, void* locale)
+{
+    (void)locale;
+    return strtof(nptr, endptr);
+}
+
+/// @brief Convert string `nptr` to `double` under `locale`.
+/// @param nptr Input numeric string.
+/// @param endptr Optional pointer receiving first unparsed byte.
+/// @param locale Locale handle (unused for C numeric parsing).
+/// @return Parsed `double`.
+/// @satisfies POSIX-2024-C17-001-169
+extern "C" double strtod_l(const char* nptr, char** endptr, void* locale)
+{
+    (void)locale;
+    return strtod(nptr, endptr);
+}
+
+/// @brief Convert string `nptr` to `long double` under `locale`.
+/// @param nptr Input numeric string.
+/// @param endptr Optional pointer receiving first unparsed byte.
+/// @param locale Locale handle (unused for C numeric parsing).
+/// @return Parsed `long double`.
+/// @satisfies POSIX-2024-C17-001-169
+extern "C" long double strtold_l(const char* nptr, char** endptr, void* locale)
+{
+    (void)locale;
+    return strtold(nptr, endptr);
+}
+
 namespace {
 
 /// @brief Shared 48-bit linear congruential state.
@@ -218,7 +280,7 @@ bool g_randomInitialized = false;
 
 /// @brief Advance the TYPE_3 generator one step.
 /// @return The next pseudo-random value.
-/// @satisfies POSIX-2024-C17-001-169
+/// @satisfies POSIX-2024-C17-001-173
 int32_t randomStep() noexcept
 {
     int32_t val = *g_randomF + *g_randomRr;
@@ -234,7 +296,7 @@ int32_t randomStep() noexcept
 
 /// @brief Initialise the TYPE_3 generator with a seed.
 /// @param seed Seed value (0 is treated as 1).
-/// @satisfies POSIX-2024-C17-001-169
+/// @satisfies POSIX-2024-C17-001-173
 void randomInit(unsigned seed) noexcept
 {
     g_randomR[0] = static_cast<int32_t>(seed);
@@ -256,7 +318,7 @@ void randomInit(unsigned seed) noexcept
 
 /// @brief Seed the `random` generator.
 /// @param seed Seed value.
-/// @satisfies POSIX-2024-C17-001-169
+/// @satisfies POSIX-2024-C17-001-173
 extern "C" void srandom(unsigned seed)
 {
     if (seed == 0U)
@@ -267,7 +329,7 @@ extern "C" void srandom(unsigned seed)
 
 /// @brief Pseudo-random `long` in `[0, 2^31)`.
 /// @return The pseudo-random value.
-/// @satisfies POSIX-2024-C17-001-169
+/// @satisfies POSIX-2024-C17-001-173
 extern "C" long random(void)
 {
     if (!g_randomInitialized) {
@@ -282,7 +344,7 @@ extern "C" long random(void)
 /// @param state State buffer of at least 32 bytes.
 /// @param n State buffer size in bytes.
 /// @return Pointer to the previous state, or `NULL`.
-/// @satisfies POSIX-2024-C17-001-169
+/// @satisfies POSIX-2024-C17-001-173
 extern "C" char* initstate(unsigned seed, char* state, size_t n)
 {
     if (state == nullptr || n < 32U)

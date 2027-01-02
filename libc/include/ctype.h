@@ -70,6 +70,25 @@ int tolower(int ch);
 /// @return Uppercase character or `ch`.
 int toupper(int ch);
 
+#ifndef _VICTORIOS_LOCALE_T_DEFINED
+/// @brief Guard preventing duplicate `locale_t` definitions.
+#define _VICTORIOS_LOCALE_T_DEFINED 1
+/// @brief Opaque thread-local locale object handle.
+typedef void* locale_t;
+#endif
+
+/// @brief Test whether `ch` is a decimal digit under `locale`.
+/// @param ch Unsigned character value or `EOF`.
+/// @param locale Locale handle (ignored for C classification).
+/// @return Non-zero when decimal digit.
+int isdigit_l(int ch, locale_t locale);
+
+/// @brief Test whether `ch` is a hexadecimal digit under `locale`.
+/// @param ch Unsigned character value or `EOF`.
+/// @param locale Locale handle (ignored for C classification).
+/// @return Non-zero when hex digit.
+int isxdigit_l(int ch, locale_t locale);
+
 #ifdef __cplusplus
 }
 #endif

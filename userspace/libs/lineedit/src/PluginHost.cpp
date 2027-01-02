@@ -42,6 +42,7 @@ std::expected<void, std::string> PluginHost::loadPlugin(const PluginSpec& spec)
     if (!constantTimeEquals(actualDigest, spec.expectedSha256)) {
         return std::unexpected("plugin SHA-256 mismatch for " + spec.name + ": got " + actualDigest);
     }
+#if defined(__cpp_exceptions)
     try {
         std::unique_ptr<wsbc::Runtime> runtime { std::make_unique<wsbc::Runtime>(*bytes) };
         m_plugins.push_back(LoadedPlugin { spec, std::move(runtime) });
@@ -49,6 +50,9 @@ std::expected<void, std::string> PluginHost::loadPlugin(const PluginSpec& spec)
         return std::unexpected("WSBC admission rejected plugin " + spec.name + ": " + err.what());
     }
     return {};
+#else
+    return std::unexpected("WSBC plugins require C++ exception support");
+#endif
 }
 
 /// @satisfies VICTORIOS-LINEEDIT-018
@@ -81,6 +85,7 @@ std::vector<PluginCallResult> PluginHost::invokeHook(PluginHook hook, std::span<
             continue;
         }
         const std::map<std::string, wsbc::HostCap> grants { filterGrants(plugin.spec.grants) };
+#if defined(__cpp_exceptions)
         try {
             const wsbc::VmOutcome outcome { plugin.runtime->invoke(plugin.spec.entryExport, args, grants) };
             results.push_back(PluginCallResult {
@@ -93,6 +98,10 @@ std::vector<PluginCallResult> PluginHost::invokeHook(PluginHook hook, std::span<
         } catch (const std::exception&) {
             results.push_back(PluginCallResult { plugin.spec.name, false, "exception", wsbc::HostValue {}, 0 });
         }
+#else
+        (void)grants;
+        (void)args;
+#endif
     }
     return results;
 }

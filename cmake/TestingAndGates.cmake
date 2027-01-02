@@ -173,6 +173,13 @@ add_test(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_airgapped_bosun.py" "${CMAKE_BINARY_DIR}"
 )
 
+if(LIBCXX_INCLUDE_DIR)
+    add_test(
+        NAME qemu_vsh_vtop_test
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_vsh_vtop.py" "${CMAKE_BINARY_DIR}"
+    )
+endif()
+
 add_test(
     NAME tier8_reliability_ctmc_check
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/verify_tier8_ctmc.py" --check
@@ -209,6 +216,9 @@ set_tests_properties(qemu_transport_security_test PROPERTIES LABELS "integration
 set_tests_properties(qemu_intrusion_tolerance_test PROPERTIES LABELS "integration" PROCESSORS 2 RESOURCE_LOCK qemu)
 set_tests_properties(offline_installer_test PROPERTIES LABELS "unit")
 set_tests_properties(qemu_airgapped_bosun_test PROPERTIES LABELS "integration" PROCESSORS 2 RESOURCE_LOCK qemu)
+if(LIBCXX_INCLUDE_DIR)
+    set_tests_properties(qemu_vsh_vtop_test PROPERTIES LABELS "integration" PROCESSORS 2 RESOURCE_LOCK qemu)
+endif()
 set_tests_properties(host_coverage_check PROPERTIES PROCESSORS 4)
 set_tests_properties(doxygen_coverage_check PROPERTIES PROCESSORS 4)
 set_tests_properties(host_sanitisers_and_fuzz_check PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" PROCESSORS 4)
@@ -246,6 +256,7 @@ if(APPLE)
         qemu_fault_injection_test
         qemu_i210_net_test
         qemu_platform_drivers_test
+        qemu_vsh_vtop_test
     )
     foreach(_test_name IN LISTS _MAC_ENV_TESTS)
         if(TEST "${_test_name}")

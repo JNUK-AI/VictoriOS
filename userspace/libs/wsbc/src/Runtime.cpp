@@ -1,3 +1,4 @@
+#if defined(__cpp_exceptions)
 #include "Batch.hpp"
 
 /// Warspite bytecode verification and execution.
@@ -64,3 +65,44 @@ int runBatch(const std::string& input, std::string& output, std::string& diagnos
     }
 }
 }
+#else
+#include "wsbc/Runtime.hpp"
+
+/// Warspite bytecode verification and execution (fail-closed stub without C++ exceptions).
+namespace wsbc {
+
+/// Empty runtime state when compiled without C++ exception support.
+/// @satisfies VICTORIOS-WSBC-136
+struct Runtime::Impl final {};
+
+Runtime::Runtime(const std::string& bytes)
+    : impl_(nullptr)
+{
+    (void)bytes;
+}
+
+Runtime::~Runtime() = default;
+
+/// @brief Reject module invocation cleanly when exceptions are disabled.
+VmOutcome Runtime::invoke(
+    const std::string& name, std::span<const HostValue> args, const std::map<std::string, HostCap>& grants)
+{
+    (void)name;
+    (void)args;
+    (void)grants;
+    VmOutcome out {};
+    out.result = { false, "exceptions_disabled", HostValue {}, 0 };
+    return out;
+}
+
+/// @brief Reject batch execution cleanly when exceptions are disabled.
+int runBatch(const std::string& input, std::string& output, std::string& diagnostic)
+{
+    (void)input;
+    output.clear();
+    diagnostic = "wsbc requires C++ exception support";
+    return 1;
+}
+
+} // namespace wsbc
+#endif

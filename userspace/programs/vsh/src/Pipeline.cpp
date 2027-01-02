@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cerrno>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 
@@ -245,7 +246,8 @@ struct StageIoMode final {
     }
     argv.push_back(nullptr);
     execvp(prog.c_str(), argv.data());
-    _exit(127);
+    const int execErr { errno };
+    _exit(((execErr == ENOENT) || (execErr == ENOTDIR)) ? 127 : 126);
 }
 
 /// @brief Wait for a forked child process and translate status into a `ShellError`.
@@ -420,17 +422,92 @@ void readPipeChunk(FdGuard& outRead, std::string& captured, bool& outOverflow)
     return !overflowed;
 }
 
-/// @brief Check whether `path` refers to a regular executable file.
+/// @brief Result of probing a candidate external command path.
+/// @satisfies VICTORIOS-VSH-030
+enum class CommandProbe : std::uint8_t {
+    Executable, ///< Regular executable file.
+    NotFound, ///< Path or parent directory does not exist.
+    IsDirectory, ///< Path refers to a directory.
+    PermissionDenied ///< File is not regular, lacks execute permission, or failed stat.
+};
+
+/// @brief Probe whether `path` refers to a regular executable file.
 /// @param[in] path Filesystem path to inspect.
-/// @return True only when `path` is a non-directory executable file.
-/// @satisfies VICTORIOS-VSH-020
-[[nodiscard]] bool isExecutableFile(const std::string& path) noexcept
+/// @return Classification describing whether `path` can run.
+/// @satisfies VICTORIOS-VSH-030
+[[nodiscard]] CommandProbe probeExecutablePath(const std::string& path) noexcept
 {
     struct stat st {};
     if (stat(path.c_str(), &st) != 0) {
-        return false;
+        return ((errno == ENOENT) || (errno == ENOTDIR)) ? CommandProbe::NotFound : CommandProbe::PermissionDenied;
     }
-    return S_ISREG(st.st_mode) && (access(path.c_str(), X_OK) == 0);
+    if (S_ISDIR(st.st_mode)) {
+        return CommandProbe::IsDirectory;
+    }
+    if ((!S_ISREG(st.st_mode)) || (access(path.c_str(), X_OK) != 0)) {
+        return CommandProbe::PermissionDenied;
+    }
+    return CommandProbe::Executable;
+}
+
+/// @brief Convert a `CommandProbe` outcome into an empty expected or `ShellError`.
+/// @param[in] name Command name for diagnostics.
+/// @param[in] probe Probe outcome.
+/// @return Empty expected on `Executable`, or structured `ShellError`.
+/// @satisfies VICTORIOS-VSH-030
+[[nodiscard]] std::expected<void, ShellError> makeProbeError(std::string_view name, CommandProbe probe)
+{
+    if (probe == CommandProbe::Executable) {
+        return {};
+    }
+    if (probe == CommandProbe::IsDirectory) {
+        return std::unexpected(ShellError { 126, "permission", std::string(name) + ": is a directory" });
+    }
+    if (probe == CommandProbe::PermissionDenied) {
+        return std::unexpected(ShellError { 126, "permission", std::string(name) + ": permission denied" });
+    }
+    return std::unexpected(ShellError { 127, "not_found", std::string(name) + ": command not found" });
+}
+
+/// @brief Validate that an external command name resolves to an executable file.
+/// @param[in] name Command name or path.
+/// @return Empty expected when executable, or structured `ShellError`.
+/// @satisfies VICTORIOS-VSH-030
+[[nodiscard]] std::expected<void, ShellError> validateExternalCommand(std::string_view name)
+{
+    if (name.empty()) {
+        return std::unexpected(ShellError { 127, "not_found", "command not found" });
+    }
+    if (name.find('/') != std::string_view::npos) {
+        return makeProbeError(name, probeExecutablePath(std::string(name)));
+    }
+    const char* pathEnv { std::getenv("PATH") };
+    if (pathEnv == nullptr) {
+        return makeProbeError(name, CommandProbe::NotFound);
+    }
+    const std::string_view paths { pathEnv };
+    CommandProbe bestErr { CommandProbe::NotFound };
+    std::size_t start { 0U };
+    while (start <= paths.size()) {
+        const std::size_t colon { paths.find(':', start) };
+        const std::string_view dir { (colon == std::string_view::npos) ? paths.substr(start)
+                                                                       : paths.substr(start, colon - start) };
+        if (!dir.empty()) {
+            const CommandProbe probe { probeExecutablePath(std::string(dir) + "/" + std::string(name)) };
+            if (probe == CommandProbe::Executable) {
+                return {};
+            }
+            if ((probe == CommandProbe::PermissionDenied)
+                || ((probe == CommandProbe::IsDirectory) && (bestErr == CommandProbe::NotFound))) {
+                bestErr = probe;
+            }
+        }
+        if (colon == std::string_view::npos) {
+            break;
+        }
+        start = colon + 1U;
+    }
+    return makeProbeError(name, bestErr);
 }
 
 /// @brief Run one external POSIX command with optional direct terminal inheritance.
@@ -442,6 +519,10 @@ void readPipeChunk(FdGuard& outRead, std::string& captured, bool& outOverflow)
 [[nodiscard]] std::expected<Value, ShellError> runExternalStage(
     const ResolvedStage& stage, const Value& input, const StageIoMode& mode)
 {
+    const std::expected<void, ShellError> cmdCheck { validateExternalCommand(stage.name) };
+    if (!cmdCheck.has_value()) {
+        return std::unexpected(cmdCheck.error());
+    }
     std::array<FdGuard, 4U> fds;
     if (!openStagePipes(mode, fds)) {
         return std::unexpected(ShellError { 1, "runtime", "failed to create pipeline descriptors" });
@@ -643,28 +724,7 @@ bool commandExists(std::string_view name)
     if (isBuiltin(name)) {
         return true;
     }
-    if (name.find('/') != std::string_view::npos) {
-        return isExecutableFile(std::string(name));
-    }
-    const char* pathEnv { std::getenv("PATH") };
-    if (pathEnv == nullptr) {
-        return false;
-    }
-    const std::string_view paths { pathEnv };
-    std::size_t start { 0U };
-    while (start <= paths.size()) {
-        const std::size_t colon { paths.find(':', start) };
-        const std::string_view dir { (colon == std::string_view::npos) ? paths.substr(start)
-                                                                       : paths.substr(start, colon - start) };
-        if (!dir.empty() && isExecutableFile(std::string(dir) + "/" + std::string(name))) {
-            return true;
-        }
-        if (colon == std::string_view::npos) {
-            break;
-        }
-        start = colon + 1U;
-    }
-    return false;
+    return validateExternalCommand(name).has_value();
 }
 
 } // namespace vsh

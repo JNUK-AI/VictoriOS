@@ -5,7 +5,8 @@ INPUT                  = "@CMAKE_SOURCE_DIR@/include" \
                          "@CMAKE_SOURCE_DIR@/boot" \
                          "@CMAKE_SOURCE_DIR@/kernel" \
                          "@CMAKE_SOURCE_DIR@/userspace" \
-                         "@CMAKE_SOURCE_DIR@/libc/src"
+                         "@CMAKE_SOURCE_DIR@/libc/src" \
+                         "@CMAKE_SOURCE_DIR@/libc/cxx"
 RECURSIVE              = YES
 EXCLUDE_PATTERNS       = */tests/* */verification/*
 FILE_PATTERNS          = *.hpp *.cpp *.cl
@@ -22,7 +23,11 @@ PREDEFINED             = EFI_ABI= __x86_64__=1 DOXYGEN=1 VICTORIOS_NO_UNIQUE_ADD
                          "VICTORIOS_GUARDED_BY(x)=" "VICTORIOS_REQUIRES(...)=" \
                          "VICTORIOS_ACQUIRE(...)=" "VICTORIOS_TRY_ACQUIRE(...)=" \
                          "VICTORIOS_RELEASE(...)=" VICTORIOS_NO_THREAD_SAFETY_ANALYSIS= \
-                         __kernel= __global= __local= __constant= __private=
+                         __kernel= __global= __local= __constant= __private= \
+                         "_LIBCPP_BEGIN_NAMESPACE_STD=namespace std {" \
+                         "_LIBCPP_END_NAMESPACE_STD=}" \
+                         "_LIBCPP_BEGIN_NAMESPACE_FILESYSTEM=namespace std::filesystem {" \
+                         "_LIBCPP_END_NAMESPACE_FILESYSTEM=}"
 ALIASES                = "satisfies=\par Satisfies: "
 WARN_IF_UNDOCUMENTED   = YES
 WARN_IF_DOC_ERROR      = YES

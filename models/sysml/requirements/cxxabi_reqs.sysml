@@ -221,4 +221,74 @@ package VictoriosCxxAbiRequirements {
         }
         doc /* The core fuzzer shall test thread destructor registries, program-header walkers, and memory-advice validators under sanitiser instrumentation. */
     }
+
+    requirement def <'VICTORIOS-CXXABI-005'> NativeHostedCxxRuntime {
+        @NormativeRef {
+            'standard' = "ISO/IEC 14882:2024";
+            volume = "Language Support";
+            clause = "Sec. 17";
+            normType = "shall";
+        }
+        doc /* The native C++23 runtime shall supply allocation, streams, and filesystem adapters over in-tree libc for hosted applications. */
+    }
+
+    requirement def <'VICTORIOS-CXXABI-005-01'> NativeHostedCxxRuntimeLeaf01 {
+        @NormativeRef {
+            'standard' = "ISO/IEC 14882:2024";
+            volume = "Dynamic Memory";
+            clause = "Sec. 17.6";
+            normType = "shall";
+        }
+        doc /* The core C++23 runtime shall provide dynamic allocation operators over in-tree libc. */
+    }
+
+    requirement def <'VICTORIOS-CXXABI-005-02'> NativeHostedCxxRuntimeLeaf02 {
+        @NormativeRef {
+            'standard' = "ISO/IEC 14882:2024";
+            volume = "Input/Output";
+            clause = "Sec. 31";
+            normType = "shall";
+        }
+        doc /* The C++23 stream runtime shall provide C-locale facets, stream base methods, and standard stream objects over standard descriptors. */
+    }
+
+    requirement def <'VICTORIOS-CXXABI-005-03'> NativeHostedCxxRuntimeLeaf03 {
+        @NormativeRef {
+            'standard' = "ISO/IEC 14882:2024";
+            volume = "Filesystem";
+            clause = "Sec. 31.12";
+            normType = "shall";
+        }
+        doc /* The C++23 filesystem adapter shall implement path normalisation, directory creation, canonical resolution, and status queries over POSIX calls. */
+    }
+
+    requirement def <'VICTORIOS-CXXABI-005-04'> NativeHostedCxxRuntimeLeaf04 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Verification";
+            clause = "Integration";
+            normType = "shall";
+        }
+        doc /* The QEMU integration suite shall verify non-interactive and interactive execution of `vsh` and `vtop` inside VictoriOS. */
+    }
+
+    requirement def <'VICTORIOS-CXXABI-005-05'> NativeHostedCxxRuntimeLeaf05 {
+        @NormativeRef {
+            'standard' = "ISO/IEC 14882:2024";
+            volume = "Dynamic Memory";
+            clause = "Sec. 17.6";
+            normType = "shall";
+        }
+        doc /* The core C++23 runtime shall provide deallocation operators and pure-virtual traps over in-tree libc. */
+    }
+
+    requirement def <'VICTORIOS-CXXABI-005-06'> NativeHostedCxxRuntimeLeaf06 {
+        @NormativeRef {
+            'standard' = "ISO/IEC 14882:2024";
+            volume = "Diagnostics";
+            clause = "Sec. 19.5";
+            normType = "shall";
+        }
+        doc /* The core C++23 runtime shall provide initialisation guards, error categories, and formatting helpers over in-tree libc. */
+    }
 }

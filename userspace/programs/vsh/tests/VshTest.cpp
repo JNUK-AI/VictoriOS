@@ -166,6 +166,54 @@ TEST(VshPipeline, NonInteractiveExternalNoJobControlHang)
     EXPECT_FALSE(failed.has_value());
 }
 
+/// @brief Verify missing, directory, and non-executable commands report clear POSIX errors.
+TEST(VshPipeline, MissingAndNonExecutableCommandErrors)
+{
+    const std::filesystem::path dir { std::filesystem::temp_directory_path() / "vsh_test_cmd_err" };
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path plainFile { dir / "not_exec.txt" };
+    {
+        std::ofstream out(plainFile);
+        out << "data\n";
+    }
+    ASSERT_EQ(::chmod(plainFile.c_str(), 0644), 0);
+
+    vsh::Shell shell(makeTempConfig(dir));
+
+    const auto missingBare { shell.executeString("vsh_nonexistent_cmd_xyz") };
+    ASSERT_FALSE(missingBare.has_value());
+    EXPECT_EQ(missingBare.error().status, 127);
+    EXPECT_EQ(missingBare.error().kind, "not_found");
+    EXPECT_EQ(missingBare.error().message, "vsh_nonexistent_cmd_xyz: command not found");
+
+    const auto missingPath { shell.executeString("/no/such/vsh/binary") };
+    ASSERT_FALSE(missingPath.has_value());
+    EXPECT_EQ(missingPath.error().status, 127);
+    EXPECT_EQ(missingPath.error().kind, "not_found");
+    EXPECT_EQ(missingPath.error().message, "/no/such/vsh/binary: command not found");
+
+    const auto isDir { shell.executeString(dir.string()) };
+    ASSERT_FALSE(isDir.has_value());
+    EXPECT_EQ(isDir.error().status, 126);
+    EXPECT_EQ(isDir.error().kind, "permission");
+    EXPECT_TRUE(isDir.error().message.ends_with(": is a directory"));
+
+    const auto noExec { shell.executeString(plainFile.string()) };
+    ASSERT_FALSE(noExec.has_value());
+    EXPECT_EQ(noExec.error().status, 126);
+    EXPECT_EQ(noExec.error().kind, "permission");
+    EXPECT_TRUE(noExec.error().message.ends_with(": permission denied"));
+
+    const auto child127 { shell.executeString("/bin/sh -c 'exit 127'") };
+    ASSERT_FALSE(child127.has_value());
+    EXPECT_EQ(child127.error().status, 127);
+    EXPECT_EQ(child127.error().kind, "exit");
+    EXPECT_EQ(child127.error().message, "/bin/sh exited with status 127");
+
+    std::filesystem::remove_all(dir);
+}
+
 /// @brief Verify user functions, lexical scoping, and config validation.
 TEST(VshConfigAndFn, FunctionAndConfigSchema)
 {

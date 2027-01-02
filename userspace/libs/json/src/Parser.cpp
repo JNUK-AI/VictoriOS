@@ -3,6 +3,8 @@
 
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <string>
@@ -411,11 +413,24 @@ private:
             if ((ec == std::errc {}) && (ptr == end))
                 return Value(intVal);
         }
+#if defined(_LIBCPP_VERSION)
+        const std::size_t len = static_cast<std::size_t>(end - begin);
+        if (len >= 128U)
+            return fail(ParseErrorCode::InvalidNumber);
+        char numBuf[128] {};
+        std::memcpy(numBuf, begin, len);
+        char* ptr           = nullptr;
+        const double dblVal = std::strtod(numBuf, &ptr);
+        if ((ptr != (numBuf + len)) || !std::isfinite(dblVal))
+            return fail(ParseErrorCode::InvalidNumber);
+        return Value(dblVal);
+#else
         double dblVal        = 0.0;
         const auto [ptr, ec] = std::from_chars(begin, end, dblVal);
         if ((ec != std::errc {}) || (ptr != end) || !std::isfinite(dblVal))
             return fail(ParseErrorCode::InvalidNumber);
         return Value(dblVal);
+#endif
     }
 
     /// @brief Parses a JSON array (`RFC 8259 §5`) enforcing `m_maxDepth`.

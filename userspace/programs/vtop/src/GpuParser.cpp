@@ -3,12 +3,30 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <sstream>
 
 namespace vtop {
 
 namespace {
+
+#if defined(_LIBCPP_VERSION)
+/// @brief Check whether `sv` begins as a strict decimal number without hex prefixes.
+/// @param sv Source view.
+/// @return True when eligible for strict `strtod` parsing.
+/// @satisfies VTOP-003-03
+bool isStrictGpuDecimalPrefix(std::string_view sv) noexcept
+{
+    if (sv.empty() || (sv.size() >= 128U))
+        return false;
+    const unsigned char first = static_cast<unsigned char>(sv[0]);
+    if (((first < '0') || (first > '9')) && (first != '-'))
+        return false;
+    return !((sv.size() >= 2U) && (sv[0] == '0') && ((sv[1] == 'x') || (sv[1] == 'X')));
+}
+#endif
 
 /// @brief Parse one finite double field.
 /// @param sv Source view.
@@ -19,12 +37,25 @@ bool parseGpuDouble(std::string_view sv, double& out) noexcept
 {
     if (sv.empty())
         return false;
+#if defined(_LIBCPP_VERSION)
+    if (!isStrictGpuDecimalPrefix(sv))
+        return false;
+    char buf[128] {};
+    std::memcpy(buf, sv.data(), sv.size());
+    char* ptr        = nullptr;
+    const double val = std::strtod(buf, &ptr);
+    if ((ptr != (buf + sv.size())) || !std::isfinite(val))
+        return false;
+    out = val;
+    return true;
+#else
     double val           = 0.0;
     const auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), val);
     if ((ec != std::errc {}) || (ptr != (sv.data() + sv.size())) || !std::isfinite(val))
         return false;
     out = val;
     return true;
+#endif
 }
 
 /// @brief Table-driven binding for `uint64_t` GPU telemetry keys.

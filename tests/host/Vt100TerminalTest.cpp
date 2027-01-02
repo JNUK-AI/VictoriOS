@@ -108,3 +108,44 @@ TEST(Vt100TerminalTest, SinksCsiIntermediateAndIgnoresOverflowParams)
     EXPECT_EQ(term->cellAt(1U, 0U).fg, 3U);
     EXPECT_EQ(term->cellAt(1U, 0U).bg, 4U);
 }
+
+TEST(Vt100TerminalTest, HandlesCsiChaAndUtf8BoxAndBlockGlyphs)
+{
+    auto term = std::make_unique<Vt100Terminal>();
+    term->initialize(nullptr, 20U, 4U);
+
+    // CSI G (CHA) moves horizontally with 1-based clamping.
+    term->write("\x1b[2;1H\x1b[5GX");
+    EXPECT_EQ(term->cellAt(4U, 1U).ch, 'X');
+    term->write("\x1b[G");
+    EXPECT_EQ(term->cursorCol(), 0U);
+    term->write("\x1b[0G");
+    EXPECT_EQ(term->cursorCol(), 0U);
+    term->write("\x1b[999G");
+    EXPECT_EQ(term->cursorCol(), 19U);
+
+    // UTF-8 box drawing and block/sparkline glyphs emitted by tui::StyleEncoder.
+    term->write("\x1b[1;1H\xe2\x94\x8c\xe2\x94\x80\xe2\x94\x82\xe2\x94\x90");
+    EXPECT_EQ(term->cellAt(0U, 0U).ch, '+');
+    EXPECT_EQ(term->cellAt(1U, 0U).ch, '-');
+    EXPECT_EQ(term->cellAt(2U, 0U).ch, '|');
+    EXPECT_EQ(term->cellAt(3U, 0U).ch, '+');
+
+    term->write("\xe2\x96\x81\xe2\x96\x84\xe2\x96\x88\xe2\x96\x91");
+    EXPECT_EQ(term->cellAt(4U, 0U).ch, '_');
+    EXPECT_EQ(term->cellAt(5U, 0U).ch, '-');
+    EXPECT_EQ(term->cellAt(6U, 0U).ch, '#');
+    EXPECT_EQ(term->cellAt(7U, 0U).ch, '.');
+
+    // Malformed UTF-8 followed by ASCII does not swallow the ASCII byte.
+    term->write("\xe2\x94Z");
+    EXPECT_EQ(term->cellAt(8U, 0U).ch, 'Z');
+
+    // Malformed UTF-8 followed immediately by a new valid UTF-8 lead byte resynchronises.
+    term->write("\xe2\xe2\x94\x80");
+    EXPECT_EQ(term->cellAt(9U, 0U).ch, '-');
+
+    // Other multi-byte UTF-8 sequences decode without corrupting subsequent ASCII.
+    term->write("\xc3\xa9\xf0\x9f\x98\x80\xe2\x98\x85!");
+    EXPECT_EQ(term->cellAt(10U, 0U).ch, '!');
+}

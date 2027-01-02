@@ -8,6 +8,7 @@ package VictoriosArchitecture {
     private import WsbcBlocks::*;
     private import DiagramBlocks::*;
     private import TuiBlocks::*;
+    private import TemeraireBlocks::*;
     private import VtopBlocks::*;
     private import JsonBlocks::*;
     private import HttpBlocks::*;
@@ -232,6 +233,7 @@ package VictoriosArchitecture {
         part opencl : OpenCLComputeBackend;
         part lineedit : LineeditEngine;
         part tui : TuiLibrary;
+        part temeraire : TemeraireLibrary;
     }
 
     part def ExternalUserspacePrograms {

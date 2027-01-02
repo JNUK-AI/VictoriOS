@@ -14,7 +14,7 @@ strict_hygiene = true
 
 [traceability]
 normative_ref_fields = ["standard", "volume", "clause", "normType"]
-satisfies_id_regex = "\\b(?:VICTORIOS|POSIX|DRV|COMP|GGUF|HTTP|JSON|OCL|SPEC|SSE|TOK|TUI|VTOP)-[A-Z0-9.\\-]+\\b"
+satisfies_id_regex = "\\b(?:VICTORIOS|POSIX|DRV|COMP|GGUF|HTTP|JSON|OCL|SPEC|SSE|TEM|TOK|TUI|VTOP)-[A-Z0-9.\\-]+\\b"
 valid_planned_phases = ["Phase 2", "Phase 3", "Phase 4", "Phase 5"]
 require_planned_evidence = true
 impl_roots = ["boot", "kernel", "include/victorios", "userspace", "libc", "ports"]
@@ -528,6 +528,18 @@ umbrella_header_dirs = ["userspace/libs/tui/include"]
 flags = ["-std=c++23", "-I{source_root}/userspace/libs/tui/include"]
 
 [[doxygen.ast_profiles]]
+name = "userspace_libs_temeraire"
+tu_dirs = ["userspace/libs/temeraire/src"]
+umbrella_header_dirs = ["userspace/libs/temeraire/include"]
+flags = [
+    "-std=c++23",
+    "-I{source_root}/userspace/libs/temeraire/include",
+    "-I{source_root}/userspace/libs/compute/include",
+    "-I{source_root}/userspace/libs/opencl/include",
+    "-I{source_root}/userspace/libs/gguf/include",
+]
+
+[[doxygen.ast_profiles]]
 name = "userspace_programs_vtop"
 tu_dirs = ["userspace/programs/vtop/src"]
 umbrella_header_dirs = ["userspace/programs/vtop/include"]
@@ -734,6 +746,7 @@ include_dirs = [
     "userspace/libs/compute/kernels",
     "userspace/libs/diagram/include",
     "userspace/libs/tui/include",
+    "userspace/libs/temeraire/include",
     "userspace/programs/vtop/include",
     "userspace/libs/wsbc/include",
     "userspace/libs/opencl/include",
@@ -842,6 +855,12 @@ run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 [[sanitisers.fuzz_targets]]
 name = "fuzz_vsh"
 source = "userspace/programs/vsh/verification/fuzz/fuzz_vsh.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_temeraire"
+source = "userspace/libs/temeraire/verification/fuzz/fuzz_temeraire.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
@@ -1312,6 +1331,44 @@ sources = [
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
+name = "temeraire_asan_tests"
+flags = [
+    "-std=c++23",
+    "-O1",
+    "-g",
+    "-fsanitize=address,undefined,unsigned-integer-overflow",
+    "-DTEMERAIRE_KERNEL_SOURCE_DIR=\"userspace/libs/temeraire/kernels/generic\"",
+]
+sources = [
+    "userspace/libs/opencl/src/Loader.cpp",
+    "userspace/libs/temeraire/src/ColourLut.cpp",
+    "userspace/libs/temeraire/src/TargetBlit.cpp",
+    "userspace/libs/temeraire/src/Stroke2D.cpp",
+    "userspace/libs/temeraire/src/GlyphTriangulator.cpp",
+    "userspace/libs/temeraire/src/WindingRaster2D.cpp",
+    "userspace/libs/temeraire/src/TileCompositor2D.cpp",
+    "userspace/libs/temeraire/src/Clipper3D.cpp",
+    "userspace/libs/temeraire/src/TileBinner3D.cpp",
+    "userspace/libs/temeraire/src/Raster3D.cpp",
+    "userspace/libs/temeraire/src/Translucency3D.cpp",
+    "userspace/libs/temeraire/src/EditorOverlay3D.cpp",
+    "userspace/libs/temeraire/src/InspectionPass3D.cpp",
+    "userspace/libs/temeraire/src/MaterialShading.cpp",
+    "userspace/libs/temeraire/src/ShadowPass.cpp",
+    "userspace/libs/temeraire/src/SsaoPass.cpp",
+    "userspace/libs/temeraire/src/LightBake.cpp",
+    "userspace/libs/temeraire/src/EnvironmentPass.cpp",
+    "userspace/libs/temeraire/src/WaterRainShading.cpp",
+    "userspace/libs/temeraire/src/CpuTileBackend.cpp",
+    "userspace/libs/temeraire/src/OpenClTileBackend.cpp",
+    "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread", "-ldl"]
+
+[sanitisers.test_suites.env]
+ASAN_OPTIONS = "detect_leaks=0"
+
+[[sanitisers.test_suites]]
 name = "wsbc_asan_tests"
 flags = [
     "-std=c++23",
@@ -1638,6 +1695,8 @@ cpp_roots = [
     "userspace/libs/opencl/include",
     "userspace/libs/diagram/src",
     "userspace/libs/tui/src",
+    "userspace/libs/temeraire/include",
+    "userspace/libs/temeraire/src",
     "userspace/programs/vtop/src",
     "userspace/libs/wsbc/src",
     "userspace/libs/opencl/src",
@@ -1688,6 +1747,7 @@ include_dirs = [
     "userspace/libs/compute/kernels",
     "userspace/libs/diagram/include",
     "userspace/libs/tui/include",
+    "userspace/libs/temeraire/include",
     "userspace/programs/vtop/include",
     "userspace/libs/wsbc/include",
     "userspace/libs/opencl/include",
@@ -1758,6 +1818,7 @@ architecture_modules = [
     "compute",
     "diagram",
     "tui",
+    "temeraire",
     "vtop",
     "wsbc",
     "opencl",

@@ -251,6 +251,7 @@ INIT_SMOKE_HOOKS: tuple[tuple[str, bytes], ...] = (
 
 OPTIONAL_BINARY_ENTRIES: tuple[tuple[str, str], ...] = (
     ("hello", "bin/hello_libc.elf"),
+    ("svcctl", "bin/svcctl"),
     ("ld_so", "lib/ld-victorios.so.1"),
     ("hello_dynamic", "hello_dynamic"),
     ("libc_so", "lib/libc.so"),
@@ -261,6 +262,64 @@ OPTIONAL_BINARY_ENTRIES: tuple[tuple[str, str], ...] = (
     ("irondukectl", "bin/irondukectl"),
     ("vsh", "bin/vsh"),
     ("vtop", "bin/vtop"),
+)
+
+DEFAULT_SVC_MANIFESTS: tuple[tuple[str, bytes], ...] = (
+    (
+        "herald.json",
+        b'{\n'
+        b'  "name": "herald",\n'
+        b'  "version": 2,\n'
+        b'  "binary": "/bin/herald",\n'
+        b'  "pledge": ["compute", "stdio", "loopback", "fs_read"],\n'
+        b'  "unveil": [{"path": "/usr/share/bosun/models", "rights": "r"}],\n'
+        b'  "sockets": [{"protocol": "tcp", "direction": "inbound", "port": 8080, "loopback_only": true}],\n'
+        b'  "service": {\n'
+        b'    "supervisor": "root",\n'
+        b'    "tier": "standby",\n'
+        b'    "criticality": "important",\n'
+        b'    "readiness_mode": "notify_fd",\n'
+        b'    "stdio": "ring",\n'
+        b'    "provides": [{"kind": "tcp_socket", "name": "herald.http", "port": 8080, "loopback_only": true}],\n'
+        b'    "requires": [{"kind": "vfs_path", "path": "/usr/share/bosun/models"}]\n'
+        b'  }\n'
+        b'}\n',
+    ),
+    (
+        "bosun.json",
+        b'{\n'
+        b'  "name": "bosun",\n'
+        b'  "version": 2,\n'
+        b'  "binary": "/bin/bosun",\n'
+        b'  "pledge": ["stdio", "loopback", "fs_read"],\n'
+        b'  "unveil": [{"path": "/usr/share/bosun", "rights": "r"}, {"path": "/proc", "rights": "r"}],\n'
+        b'  "sockets": [{"protocol": "tcp", "direction": "outbound", "port": 8080, "loopback_only": true}],\n'
+        b'  "service": {\n'
+        b'    "supervisor": "herald",\n'
+        b'    "tier": "supervised",\n'
+        b'    "criticality": "optional",\n'
+        b'    "readiness_mode": "immediate",\n'
+        b'    "stdio": "ring",\n'
+        b'    "requires": [{"kind": "tcp_socket", "name": "herald.http", "port": 8080, "loopback_only": true}]\n'
+        b'  }\n'
+        b'}\n',
+    ),
+    (
+        "console_sh.json",
+        b'{\n'
+        b'  "name": "console_sh",\n'
+        b'  "version": 2,\n'
+        b'  "binary": "/bin/sh",\n'
+        b'  "pledge": ["stdio", "fs_read", "fs_write", "exec"],\n'
+        b'  "service": {\n'
+        b'    "supervisor": "root",\n'
+        b'    "tier": "supervised",\n'
+        b'    "criticality": "critical",\n'
+        b'    "readiness_mode": "immediate",\n'
+        b'    "stdio": "console"\n'
+        b'  }\n'
+        b'}\n',
+    ),
 )
 
 
@@ -424,6 +483,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("output_tar_path")
     parser.add_argument("--hello", default="")
+    parser.add_argument("--svcctl", default="")
     parser.add_argument("--xcu", default="")
     parser.add_argument("--native-smoke", default="")
     parser.add_argument("--irondukectl", default="")
@@ -479,6 +539,17 @@ def add_optional_binaries(tar: tarfile.TarFile, args: argparse.Namespace) -> Non
             add_symlink_entry(tar, f"bin/{util}", "xcu")
 
 
+def add_default_service_generation(tar: tarfile.TarFile) -> None:
+    """Package immutable generation 1 manifests and bundle under /etc/svc/generations/1/."""
+    bundle_parts = [b"# VictoriOS immutable service generation 1\ngeneration 1\n"]
+    for filename, payload in DEFAULT_SVC_MANIFESTS:
+        add_bytes_entry(tar, f"etc/svc/generations/1/{filename}", payload, mode=0o644)
+        bundle_parts.append(b"---\n")
+        bundle_parts.append(payload)
+    add_bytes_entry(tar, "etc/svc/generations/1/generation.bundle", b"".join(bundle_parts), mode=0o644)
+    add_symlink_entry(tar, "etc/svc/generations/current", "1")
+
+
 def add_man_pages(tar: tarfile.TarFile, man_dir_str: str) -> None:
     """Add section-1 manual pages from the configured directory."""
     if not man_dir_str:
@@ -513,6 +584,7 @@ def main() -> int:
             resolved = resolve_static_payload(name, payload, args)
             add_bytes_entry(tar, name, resolved, mode=mode)
         add_bytes_entry(tar, "etc/init.sh", init_script, mode=0o755)
+        add_default_service_generation(tar)
         if args.os_spec and pathlib.Path(args.os_spec).is_file():
             add_bytes_entry(tar, "usr/share/bosun/os_spec.json", pathlib.Path(args.os_spec).read_bytes(), mode=0o644)
         add_optional_binaries(tar, args)

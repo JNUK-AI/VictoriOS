@@ -272,3 +272,56 @@ add_custom_command(
 )
 
 add_custom_target(xcu_utils ALL DEPENDS "${XCU_ELF}")
+
+set(SVCCTL_O "${LIBC_OUT_DIR}/svcctl.o")
+set(SVCCTL_ELF "${CMAKE_BINARY_DIR}/svcctl.elf")
+add_custom_command(
+    OUTPUT "${SVCCTL_O}"
+    COMMAND "${CLANG_C}"
+        --target=x86_64-unknown-none-elf
+        -mno-red-zone
+        -fPIE
+        -fstack-protector-strong
+        -O2
+        -Wall -Wextra -Werror
+        -nostdlibinc
+        -isystem "${CMAKE_SOURCE_DIR}/libc/include"
+        -isystem "${CLANG_RESOURCE_DIR}/include"
+        -c "${CMAKE_SOURCE_DIR}/ports/svcctl/svcctl.c"
+        -o "${SVCCTL_O}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/ports/svcctl/svcctl.c"
+        "${CMAKE_SOURCE_DIR}/libc/include/sys/svc.h"
+    COMMENT "Compiling sovereign svcctl CLI utility"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${SVCCTL_ELF}"
+    COMMAND "${LD_LLD}"
+        -nostdlib
+        -pie
+        --no-dynamic-linker
+        -Bsymbolic
+        -z max-page-size=0x1000
+        -z separate-code
+        -z relro -z now
+        --gc-sections
+        -s
+        -o "${SVCCTL_ELF}"
+        "${NATIVE_CRTI_O}"
+        "${CRT0_PIC_O}"
+        "${SVCCTL_O}"
+        "${NATIVE_LIBC_PIC_A}"
+        "${NATIVE_CRTN_O}"
+    DEPENDS
+        "${NATIVE_CRTI_O}"
+        "${CRT0_PIC_O}"
+        "${SVCCTL_O}"
+        "${NATIVE_LIBC_PIC_A}"
+        "${NATIVE_CRTN_O}"
+    COMMENT "Linking sovereign svcctl.elf against native libc"
+    VERBATIM
+)
+
+add_custom_target(svcctl_cli ALL DEPENDS "${SVCCTL_ELF}")

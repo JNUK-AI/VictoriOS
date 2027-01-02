@@ -1,0 +1,266 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "version",
+    "binary",
+    "pledge",
+    "service"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    },
+    "version": {
+      "const": 2
+    },
+    "binary": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 128
+    },
+    "binary_sha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64
+    },
+    "pledge": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 16,
+      "items": {
+        "type": "string",
+        "enum": [
+          "stdio",
+          "compute",
+          "loopback",
+          "net_client",
+          "net_server",
+          "fs_read",
+          "fs_write",
+          "exec",
+          "ipc",
+          "clock"
+        ]
+      }
+    },
+    "unveil": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "rights"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "rights": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4
+          }
+        }
+      }
+    },
+    "sockets": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "protocol",
+          "direction",
+          "port",
+          "loopback_only"
+        ],
+        "properties": {
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "tcp",
+              "udp"
+            ]
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "inbound",
+              "outbound",
+              "loopback"
+            ]
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "loopback_only": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "supervisor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "tier": {
+          "type": "string",
+          "enum": [
+            "oneshot",
+            "supervised",
+            "standby",
+            "voted"
+          ]
+        },
+        "criticality": {
+          "type": "string",
+          "enum": [
+            "optional",
+            "important",
+            "critical"
+          ]
+        },
+        "strategy": {
+          "type": "string",
+          "enum": [
+            "one_for_one",
+            "one_for_all",
+            "rest_for_one"
+          ]
+        },
+        "readiness_mode": {
+          "type": "string",
+          "enum": [
+            "notify_fd",
+            "socket_bind",
+            "immediate"
+          ]
+        },
+        "readiness_timeout_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 60000
+        },
+        "stdio": {
+          "type": "string",
+          "enum": [
+            "ring",
+            "console"
+          ]
+        },
+        "max_restarts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "base_backoff_ms": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 30000
+        },
+        "provides": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "tcp_socket",
+                  "udp_socket",
+                  "unix_socket",
+                  "ipc_endpoint",
+                  "vfs_path"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "loopback_only": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "requires": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "tcp_socket",
+                  "udp_socket",
+                  "unix_socket",
+                  "ipc_endpoint",
+                  "vfs_path"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "loopback_only": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

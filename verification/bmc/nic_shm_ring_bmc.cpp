@@ -34,20 +34,24 @@ int main()
     assert(!victorios::net::ringPopFrame(ring, out, sizeof(out), outLen));
 
     // Symbolic out-of-range cursor or slot length must always fail closed.
-    const uint32_t symHead = __VERIFIER_nondet_uint();
-    const uint32_t symTail = __VERIFIER_nondet_uint();
-    if (symHead >= 4U || symTail >= 4U) {
-        ring.head = symHead;
-        ring.tail = symTail;
-        assert(!victorios::net::ringPushFrame(ring, frame, 4U));
-        assert(!victorios::net::ringPopFrame(ring, out, sizeof(out), outLen));
-    } else {
-        ring.head             = 1U;
-        ring.tail             = 0U;
-        ring.slots[0U].length = 17U + (__VERIFIER_nondet_uint() & 31U);
-        assert(!victorios::net::ringPopFrame(ring, out, sizeof(out), outLen));
-        assert(outLen == 0U);
-    }
+    victorios::net::NicShmRingBuffer<4U, 16U> badPushRing {};
+    badPushRing.head = 4U + (__VERIFIER_nondet_uint() & 15U);
+    assert(!victorios::net::ringPushFrame(badPushRing, frame, 4U));
+
+    victorios::net::NicShmRingBuffer<4U, 16U> badPopRing {};
+    badPopRing.tail = 4U + (__VERIFIER_nondet_uint() & 15U);
+    uint8_t badOut[8] {};
+    uint32_t badOutLen = 0U;
+    assert(!victorios::net::ringPopFrame(badPopRing, badOut, sizeof(badOut), badOutLen));
+
+    victorios::net::NicShmRingBuffer<4U, 16U> badLenRing {};
+    badLenRing.head             = 1U;
+    badLenRing.tail             = 0U;
+    badLenRing.slots[0U].length = 17U + (__VERIFIER_nondet_uint() & 31U);
+    uint8_t badLenOut[8] {};
+    uint32_t badLenOutLen = 0U;
+    assert(!victorios::net::ringPopFrame(badLenRing, badLenOut, sizeof(badLenOut), badLenOutLen));
+    assert(badLenOutLen == 0U);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

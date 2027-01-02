@@ -22,7 +22,9 @@ enum class AuditEventKind : uint8_t {
     /// @brief Simplex worker containment and respawn event.
     SimplexContain = 3U,
     /// @brief Quorum security policy commit event.
-    QuorumCommit = 4U
+    QuorumCommit = 4U,
+    /// @brief Userspace service manager lifecycle or generation event.
+    ServiceLifecycle = 5U
 };
 
 /// @brief One-way ratcheting `BLAKE3` epoch state preventing retroactive forgery of prior entries.
@@ -168,9 +170,9 @@ inline size_t formatBosunDenialLine(AuditEventKind kind, uint32_t subjectId, cha
     if ((outBuf == nullptr) || (outCap < 32U)) {
         return 0U;
     }
-    static constexpr const char* kLabels[5] { "fw_drop", "pledge", "unveil", "simplex", "quorum" };
+    static constexpr const char* kLabels[6] { "fw_drop", "pledge", "unveil", "simplex", "quorum", "service" };
     const size_t idx  = static_cast<size_t>(kind);
-    const char* label = (idx < 5U) ? kLabels[idx] : "unknown";
+    const char* label = (idx < 6U) ? kLabels[idx] : "unknown";
     size_t pos        = 0U;
     AuditEpochState::appendText(outBuf, outCap, pos, "sec_event=");
     AuditEpochState::appendText(outBuf, outCap, pos, label);

@@ -122,17 +122,22 @@ TEST(ProcFsTest, FormatsStatMemInfoLoadAvgUptimeAndPidFiles)
     EXPECT_EQ(ProcFs::listRootEntry(procs, 7U, rootOut), 3LL);
     EXPECT_STREQ(name, "ras");
     EXPECT_FALSE(rootOut.isDir);
-    EXPECT_EQ(ProcFs::listRootEntry(procs, 8U, rootOut), 1LL);
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 8U, rootOut), 8LL);
+    EXPECT_STREQ(name, "services");
+    EXPECT_FALSE(rootOut.isDir);
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 9U, rootOut), 1LL);
     EXPECT_STREQ(name, "1");
     EXPECT_TRUE(rootOut.isDir);
-    EXPECT_EQ(ProcFs::listRootEntry(procs, 9U, rootOut), 1LL);
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 10U, rootOut), 1LL);
     EXPECT_STREQ(name, "2");
-    EXPECT_EQ(ProcFs::listRootEntry(procs, 10U, rootOut), 0LL);
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 11U, rootOut), 0LL);
 
     int32_t badRamPid = 0;
     EXPECT_EQ(ProcFs::parsePath("/proc/edac_badram", badRamPid), ProcPathKind::EdacBadRam);
     int32_t rasPid = 0;
     EXPECT_EQ(ProcFs::parsePath("/proc/ras", rasPid), ProcPathKind::Ras);
+    int32_t svcPid = 0;
+    EXPECT_EQ(ProcFs::parsePath("/proc/services", svcPid), ProcPathKind::Services);
 
     victorios::ipc::PlatformRasSnapshot ras {};
     ras.ecamBus0          = 1U;

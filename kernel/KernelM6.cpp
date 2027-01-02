@@ -1,4 +1,5 @@
 #include "KernelDeclarations.hpp"
+#include "KernelSvcLaunch.hpp"
 
 /// @brief Milestone 6 (`M6`) server supervision, AP scheduling, and runtime execution loop.
 namespace victorios::kernel {
@@ -239,7 +240,7 @@ bool populateM6Scheduler(uint32_t onlineCpus) noexcept
     if (st.ironDukeActive && !st.scheduler.addThread(&st.ironDukeThread)) {
         return false;
     }
-    return registerM6RedundancyInScheduler();
+    return registerM6RedundancyInScheduler() && registerM6SvcInScheduler();
 }
 
 /// @brief Drive the BSP supervision and scheduling loop until all M6 threads exit.
@@ -259,6 +260,7 @@ void driveM6BspLoop(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpac
         superviseM6Servers(userSpace, serverMods, m6Supervisor);
         superviseOptionalIronDuke(userSpace, ironDukeMod, m6Supervisor);
         if (!isM6EnsembleActive(m6Supervisor)) {
+            shutdownM6SvcServer();
             shutdownM6RedundancyReplicas();
             if (st.m6Threads[6].state != victorios::sched::ThreadState::Exited) {
                 victorios::smp::ScopedLockGuard ipcGuard(st.ipcLock);

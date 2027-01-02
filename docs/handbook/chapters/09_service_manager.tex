@@ -1,0 +1,157 @@
+\chapter{Capability-Routed Userspace Service Management}
+\label{chap:svc}
+
+General-purpose operating systems need more than a static boot script, yet
+legacy monolithic init daemons collapse process spawning, socket activation,
+configuration parsing, logging, and privileged policy into one sprawling PID~1
+trusted computing base (\code{TCB}).
+\victorios\ \code{v1.6.0} introduces a clean-slate, formally modelled Ring-3
+userspace service manager (\code{svc.elf}) that separates core microkernel
+bootstrapping from declarative, capability-routed service orchestration.
+
+\section{Two-Tier Microkernel Separation}
+
+Rather than overloading \code{init.elf}, \victorios\ splits supervision into
+two strictly isolated Ring-3 servers:
+
+\begin{itemize}[leftmargin=8mm,itemsep=2pt]
+    \item \textbf{Core Bootstrap Supervisor (\code{init.elf}):} Supervises the
+    six foundational Ring-3 servers (\code{drv.elf}, \code{blk.elf},
+    \code{vfs.elf}, \code{net.elf}, \code{posix.elf}, and \code{svc.elf})
+    in fixed \code{InitSupervisor} slots with minimal \code{TCB}.
+    \item \textbf{Userspace Service Manager (\code{svc.elf}):} Runs as an
+    isolated, static position-independent executable (\code{PIE}) Ring-3 server
+    with zero host \code{STL} dependencies.
+    It manages general-purpose userspace daemons, interactive consoles, and
+    standby service pairs through kernel-badged \code{IPC} endpoints
+    (\code{kSvcCallerBadge = 0x7E}, \code{kSvcControlBadge = 0x7D}) and a
+    dedicated 8~kB shared transfer frame (\code{kPosixSvcBufAddr}).
+\end{itemize}
+
+All process creation, signal delivery, and pre-bound socket allocation remain
+delegated to \code{posix.elf} (\code{userspace/posix/PosixSvcBridgeOps.cpp})
+through badged \code{PosixOp} bridge calls (\code{SvcSpawnConfined},
+\code{SvcSignalReap}, \code{SvcPreBindSocket}, and \code{SvcCtl}).
+During system shutdown, \code{svc.elf} drains every active service in reverse
+topological order and packs drained primary and standby PIDs into a fixed-size
+\code{SvcDrainList} reply payload, avoiding re-entrant synchronous \code{IPC}
+deadlocks back into \code{posix.elf}.
+
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        font=\sffamily\footnotesize,
+        box/.style={draw=victNavy,fill=victLight,rounded corners=2pt,minimum width=3.0cm,minimum height=1.0cm,align=center,line width=0.7pt},
+        gate/.style={draw=victTeal,fill=victTintTeal,rounded corners=2pt,minimum width=3.2cm,minimum height=1.0cm,align=center,line width=0.8pt},
+        warn/.style={draw=victAmber,fill=victTintAmber,rounded corners=2pt,minimum width=3.1cm,minimum height=1.0cm,align=center,line width=0.8pt}
+    ]
+        \node[box] (cli) at (0,0) {\textbf{\code{/bin/svcctl}}\\\code{<sys/svc.h>}};
+        \node[gate] (posix) at (4.1,0) {\textbf{\code{posix.elf} Bridge}\\\code{uid == 0} / read-only};
+        \node[gate] (svc) at (8.4,0) {\textbf{\code{svc.elf} Supervisor}\\DAG \& \code{BLAKE3} Gen};
+        \node[warn] (proc) at (12.5,0) {\textbf{Confined Services}\\Standby / Rollback};
+        \node[box] (obs) at (8.4,-1.85) {\textbf{Observability}\\\code{/proc/services} \textbullet\ 4~kB Rings \textbullet\ Audit};
+        \draw[->,thick,victNavy] (cli) -- (posix);
+        \draw[->,thick,victTeal] (posix) -- node[above,font=\sffamily\scriptsize] {\code{0x7D}} (svc);
+        \draw[->,thick,victAmber] (svc) -- (proc);
+        \draw[->,thick,victTeal] (svc) -- (obs);
+    \end{tikzpicture}
+    \caption{Capability-routed control plane connecting \code{/bin/svcctl}, the credential-checked \code{posix.elf} bridge, and the isolated \code{svc.elf} supervision engine.}
+    \label{fig:svc-arch}
+\end{figure}
+
+\section{Unified Version-Two Manifests and Capability-Routed Graphs}
+
+Each managed service declares both confinement and supervision metadata inside
+one strict version-two JSON document validated against
+\code{models/schemas/service\_manifest.schema.json} (the fifth thirteen-keyword
+Draft-07 schema under \code{models/schemas/}).
+\code{ServiceManifestParser.hpp} parses manifests in zero-allocation,
+statically bounded passes, rejecting unsupported keywords, out-of-range
+budgets, and duplicate JSON keys.
+\code{verifyServiceBinaryDigest} enforces pinned 256-bit executable digests
+under hardened deployment postures while failing closed on null or mismatched
+digests, and \code{compileServiceConfinement} compiles irrevocable
+\code{pledge}, \code{unveil}, and socket ceilings before spawn.
+
+\code{ServiceGraph.hpp} resolves up to 32 services and 64 directed capability
+edges (\code{tcp\_socket}, \code{udp\_socket}, \code{unix\_socket},
+\code{ipc\_endpoint}, and \code{vfs\_path}) without name-based ordering hacks:
+
+\begin{itemize}[leftmargin=8mm,itemsep=2pt]
+    \item \textbf{Unique Capability Ownership:} Conflicting port, path, or
+    endpoint exports fail validation before any process starts.
+    \item \textbf{Monotonic Tree Attenuation:} Supervision trees nest to at
+    most depth 4 below the reserved \code{"root"} supervisor; every child's
+    confinement bundle must attenuate strictly within its parent supervisor's
+    authority via \code{verifyConfinementAttenuates}.
+    \item \textbf{Acyclic Schedules:} Bounded Kahn topological sorting detects
+    capability and supervision cycles deterministically and freezes both start
+    order (providers before consumers) and reverse-topological shutdown order
+    (consumers before providers).
+\end{itemize}
+
+\section{Supervision Trees, Warm Standby, and Atomic Generations}
+
+\code{ServiceSupervisor.hpp} executes pure, formally verified state
+transitions over frozen generation snapshots.
+Table~\ref{tab:svc-tiers} summarises how resilience tiers and criticality
+classifications interact during runtime faults.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Userspace service resilience tiers and failure escalation rules in \code{svc.elf}.}
+    \label{tab:svc-tiers}
+    \begin{tabularx}{\linewidth}{@{}l l >{\raggedright\arraybackslash}X@{}}
+        \toprule
+        \textbf{Axis} & \textbf{Policy Value} & \textbf{Runtime Behaviour} \\
+        \midrule
+        Tier & \code{oneshot} & Holds \code{Ready} after clean exit zero; isolates on failure. \\
+        Tier & \code{supervised} & Respawns with bounded exponential backoff up to \code{max\_restarts}. \\
+        Tier & \code{standby} & Promotes pre-warmed standby replica immediately on primary crash. \\
+        Tier & \code{voted} & Reserved slot for replicated phase-two majority-voted services. \\
+        \midrule
+        Strategy & \code{one\_for\_one} & Restarts solely the faulted child service. \\
+        Strategy & \code{one\_for\_all} & Escalates restart to all siblings while honouring each \code{max\_restarts}. \\
+        Strategy & \code{rest\_for\_one} & Escalates restart to siblings ranked after the faulted child. \\
+        \midrule
+        Criticality & \code{optional} / \code{important} & Latches \code{Failed} on budget exhaustion and stops transitive dependents. \\
+        Criticality & \code{critical} & Rolls back atomically to the newest older \code{knownGood} generation, or latches emergency root shell when no older generation exists. \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\code{ServiceGenerationLoader.hpp} loads multi-service immutable generation
+bundles (\code{generation <id>}, optional pinned \code{blake3 <hex>}, and
+\code{---}-delimited manifests) packaged inside \code{ramdisk.tar} under
+\code{/etc/svc/generations/}\allowbreak\code{<id>/generation.bundle}.
+Up to four \code{BLAKE3}-hashed snapshots remain resident in memory:
+rollback marks the failed generation uncommitted and searches strictly older
+slots so a repeated failure never rolls forward into a failed generation.
+
+\section{Observability and Sovereign Operator Control}
+
+Operators inspect and control services through bounded, audit-sealed interfaces:
+
+\begin{itemize}[leftmargin=8mm,itemsep=2pt]
+    \item \textbf{Read-Only \code{/proc/services}:} \code{ServiceProcFmt.hpp}
+    renders active generation ID, \code{knownGood} status, rollback count,
+    emergency-shell state, \code{BLAKE3} digest prefix, and bounded per-service
+    status rows without mutating supervisor state.
+    \item \textbf{Zeroised 4~kB Log Rings:} \code{ServiceLogRing.hpp} captures
+    background daemon \code{stdout} and \code{stderr} in fixed 4~kB circular
+    buffers wiped with \code{zeroizeBytes} on generation switch or reset, while
+    foreground services (\code{stdio: "console"}) attach directly to the VTY.
+    \item \textbf{Forward-Secure Audit Trail:} Every commit, rollback, start,
+    readiness signal, standby cutover, permanent failure, and shutdown seals a
+    \code{ServiceLifecycle} event into the ratcheting \code{BLAKE3} audit
+    chain.
+    \item \textbf{Native C API and CLI:} Header \code{<sys/svc.h>} exposes
+    \code{svc\_ctl}, \code{svc\_commit\_generation},
+    \code{svc\_rollback\_generation}, \code{svc\_read\_log}, and
+    \code{svc\_service\_action}.
+    The static \code{PIE} utility \code{/bin/svcctl} (\code{ports/svcctl/svcctl.c})
+    provides \code{status}, \code{graph}, \code{logs}, \code{commit},
+    \code{rollback}, \code{start}, \code{stop}, and \code{restart} subcommands,
+    enforcing root credentials for all mutating operations inside \code{posix.elf}.
+\end{itemize}

@@ -182,6 +182,14 @@ package VictoriosArchitecture {
         port supervise : SupervisionPort;
     }
 
+    part def ServiceManagerServer {
+        doc /* Capability-routed Ring-3 userspace service manager server (svc.elf) orchestrating acyclic service graphs, hierarchical supervision trees, immutable BLAKE3 generations, and 4 kB ring-buffer logs. */
+        port syscall : SyscallPort;
+        port ipc : IpcEndpointPort;
+        port supervise : SupervisionPort;
+        part ops : SvcOps;
+    }
+
     part def UserspaceServers {
         doc /* Isolated static position-independent executable (PIE) Ring-3 system servers with kernel-sealed PT_GNU_RELRO and their IPC/supervision connections. */
         part ipcEndpoint : IpcEndpointLayout;
@@ -197,13 +205,17 @@ package VictoriosArchitecture {
         part sshd : SshServer;
         part wg : WireGuardDaemon;
         part ironduke : IronDukeServer;
+        part svc : ServiceManagerServer;
 
         connection PosixToVfs connect posix.ipc to vfs.ipc;
         connection PosixToNet connect posix.ipc to net.ipc;
+        connection SvcToPosix connect svc.ipc to posix.ipc;
+        connection SvcToVfs connect svc.ipc to vfs.ipc;
         connection VfsToDrv connect vfs.ipc to drv.ipc;
         connection VfsToBlk connect vfs.ipc to blk.ipc;
         connection VfsToIronDuke connect vfs.ipc to ironduke.ipc;
         connection IronDukeToBlk connect ironduke.ipc to blk.ipc;
+        connection InitSupervisesSvc connect init.supervise to svc.supervise;
         connection InitSupervisesNet connect init.supervise to net.supervise;
         connection InitSupervisesNicDrv connect init.supervise to nicdrv.supervise;
         connection InitSupervisesTlsd connect init.supervise to tlsd.supervise;

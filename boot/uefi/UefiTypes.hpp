@@ -499,7 +499,7 @@ inline constexpr uint64_t kMaxLowPhysicalAddress = 0xFFFFFFFFULL;
 /// @brief Maximum count of loadable ELF segments tracked across ExitBootServices.
 inline constexpr size_t kMaxLoadSegments = 16U;
 /// @brief Count of preloaded Ring-3 boot modules on the ESP volume.
-inline constexpr size_t kBootModuleSpecCount = 9U;
+inline constexpr size_t kBootModuleSpecCount = 10U;
 static_assert(kBootModuleSpecCount + 2U <= victorios::boot::kMaxBootModules, "BootInfo v6 module table overflow");
 /// @brief Model-Specific Register (MSR) index for IA32_EFER.
 inline constexpr uint32_t kMsrEfer = 0xC0000080U;
@@ -559,6 +559,7 @@ inline constexpr ModuleSpec kBootModuleSpecs[kBootModuleSpecCount] = {
     { kVfsModulePath, "vfs.elf" },
     { kNetModulePath, "net.elf" },
     { kPosixModulePath, "posix.elf" },
+    { u"\\EFI\\VICTORIOS\\svc.elf", "svc.elf" },
     { kM5ClientModulePath, "m5client.elf" },
     { kRamdiskModulePath, "ramdisk.tar" },
 };

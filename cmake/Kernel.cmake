@@ -66,6 +66,7 @@ set(KERNEL_CPP_UNITS
     KernelPledge
     KernelSecurityAudit
     KernelFork
+    KernelSvcLaunch
     KernelM6
     KernelM6Setup
     KernelSyscall
@@ -118,6 +119,7 @@ set(KERNEL_HEADER_DEPENDS
     "${CMAKE_SOURCE_DIR}/kernel/KernelInternal.hpp"
     "${CMAKE_SOURCE_DIR}/kernel/KernelDeclarations.hpp"
     "${CMAKE_SOURCE_DIR}/kernel/KernelPlatformDevices.hpp"
+    "${CMAKE_SOURCE_DIR}/kernel/KernelSvcLaunch.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/abi/Syscall.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/abi/Vdso.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/arch/x86_64/Descriptors.hpp"
@@ -149,6 +151,7 @@ set(KERNEL_HEADER_DEPENDS
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ObjectTable.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/PlatformProtocol.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ServiceProtocol.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/ipc/SvcProtocol.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/SyscallOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/EdacCodecs.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/EdacConfig.hpp"

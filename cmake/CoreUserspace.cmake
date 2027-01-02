@@ -143,6 +143,7 @@ set(USER_ELF_COMMON_HEADERS
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Endpoint.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/PlatformProtocol.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ServiceProtocol.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/ipc/SvcProtocol.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/Layout.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/PageTable.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/UserSpace.hpp"
@@ -163,6 +164,13 @@ set(USER_ELF_COMMON_HEADERS
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/ProcessTable.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/Pty.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/ServerLock.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/ServiceGenerationLoader.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/ServiceGraph.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/ServiceLogRing.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/ServiceManifest.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/ServiceManifestParser.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/ServiceProcFmt.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/ServiceSupervisor.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/SysvIpc.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/types/Freestanding.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/types/Ownership.hpp"
@@ -235,6 +243,7 @@ set(NICDRV_ELF "${CMAKE_BINARY_DIR}/nicdrv.elf")
 set(TLSD_ELF "${CMAKE_BINARY_DIR}/tlsd.elf")
 set(SSHD_ELF "${CMAKE_BINARY_DIR}/sshd.elf")
 set(WG_ELF "${CMAKE_BINARY_DIR}/wg.elf")
+set(SVC_ELF "${CMAKE_BINARY_DIR}/svc.elf")
 set(POSIX_ELF "${CMAKE_BINARY_DIR}/posix.elf")
 set(M5CLIENT_ELF "${CMAKE_BINARY_DIR}/m5client.elf")
 
@@ -333,6 +342,9 @@ add_user_elf(sshd "${SSHD_ELF}" sshdServerEntry
 add_user_elf(wg "${WG_ELF}" wgServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/wg/WgMain.cpp"
 )
+add_user_elf(svc "${SVC_ELF}" svcServerEntry
+    "${CMAKE_SOURCE_DIR}/userspace/svc/SvcMain.cpp"
+)
 add_user_elf(posix "${POSIX_ELF}" posixServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixMain.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixHelpers.cpp"
@@ -350,6 +362,8 @@ add_user_elf(posix "${POSIX_ELF}" posixServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixPollBatchOps.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixPathStatOps.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixSandboxSpawnOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixSvcBridgeOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixSvcBridgeOps.hpp"
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixWaitSignalOps.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixInternal.hpp"
 )

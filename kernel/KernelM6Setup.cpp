@@ -1,4 +1,5 @@
 #include "KernelDeclarations.hpp"
+#include "KernelSvcLaunch.hpp"
 #include "victorios/elf/UserElfLoader.hpp"
 
 /// @brief Milestone 6 (`M6`) IPC resource allocation, capability tables, and ensemble initialisation.
@@ -602,7 +603,8 @@ bool prepareM6Ensemble(KernelPageBackend& pageBackend, victorios::mm::UserAddres
         return false;
     }
     resetM6RuntimePools(pageBackend, res.posixEpId);
-    return initM6EnsembleAndCaps(pageBackend, userSpace, cfg, res, m6Supervisor);
+    return initM6EnsembleAndCaps(pageBackend, userSpace, cfg, res, m6Supervisor)
+        && initM6SvcServer(pageBackend, userSpace, res.posixEpId, res.vfsEpId, res.initEpId);
 }
 
 } // namespace victorios::kernel

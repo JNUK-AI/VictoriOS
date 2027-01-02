@@ -52,7 +52,10 @@ enum class ProcPathKind : uint8_t {
     EdacBadRam = 16U,
     /// @brief Global `/proc/ras` platform `RAS`, `ECAM`, `MSI`, and failover telemetry file.
     /// @satisfies VICTORIOS-SRV-VFS-001-07
-    Ras = 17U
+    Ras = 17U,
+    /// @brief Global `/proc/services` userspace service manager telemetry file.
+    /// @satisfies VICTORIOS-SRV-VFS-001-07
+    Services = 18U
 };
 
 /// @brief Freestanding `/proc` path parser and text formatter for `top`, `ps`, `free`, and `uptime`.
@@ -215,6 +218,8 @@ public:
             return ProcPathKind::EdacBadRam;
         if (viewEquals(rel, "ras"))
             return ProcPathKind::Ras;
+        if (viewEquals(rel, "services"))
+            return ProcPathKind::Services;
         return ProcPathKind::None;
     }
 
@@ -668,9 +673,9 @@ public:
     {
         if ((out.name == nullptr) || (out.cap < 16U))
             return victorios::abi::kErrInvalidArg;
-        static constexpr const char* kFixedNames[8]
-            = { "stat", "meminfo", "loadavg", "uptime", "edac", "redundancy", "edac_badram", "ras" };
-        if (entryIndex < 8U) {
+        static constexpr const char* kFixedNames[9]
+            = { "stat", "meminfo", "loadavg", "uptime", "edac", "redundancy", "edac_badram", "ras", "services" };
+        if (entryIndex < 9U) {
             size_t pos = 0U;
             appendText(out.name, out.cap, pos, kFixedNames[entryIndex]);
             out.isDir = false;
@@ -678,7 +683,7 @@ public:
             return static_cast<int64_t>(pos);
         }
 
-        size_t pidOrdinal = entryIndex - 8U;
+        size_t pidOrdinal = entryIndex - 9U;
         for (size_t i = 0U; i < kMaxProcesses; ++i) {
             const ProcessEntry* entry = procs.entryAt(i);
             if ((entry == nullptr)

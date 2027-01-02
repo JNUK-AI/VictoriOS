@@ -53,6 +53,7 @@ REQUIRED_LINES = (
     "[VICTORIOS] CoW fork smoke: OK",
     "[VICTORIOS] POSIX *at/chown/utimens smoke: OK",
     "[VICTORIOS] libc smoke: OK (heap-ok)",
+    "[VICTORIOS] Svc server ready: OK",
     "[VICTORIOS] CoW fork: OK",
     "[XCU] sh started",
     "victorios x86_64",

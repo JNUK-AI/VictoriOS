@@ -16,7 +16,7 @@ requirements specification down to machine instructions and programmable logic.
         \midrule
         \vanguard & Governance \& Proofs & Unified \code{SysML v2} validation (\code{syster}), \code{@NormativeRef} traceability, \code{Z3} \code{SMT}, \code{ESBMC}, \code{TLA+}/\code{TLC}, \code{MISRA C++:2023}, \code{ASD-STE100}, coverage, sanitisers, and future \code{Lean 4} theorems. \\
         \centurion & Sovereign Compiler & Native C++23 compiler toolchain (\code{ccc}) designed to remove external compiler opacity and host optional inline \code{EDAC} and \code{SWIFT} fault-tolerance passes. \\
-        \victorios & Microkernel OS & Verified \code{x86\_64} \code{SMP} microkernel, six isolated Ring-3 servers, freestanding \code{libc}/\code{libm}, sovereign \code{XCU} userland, software \code{RAM} \code{EDAC}, and $(V, K, S)$ redundancy groups. \\
+        \victorios & Microkernel OS & Verified \code{x86\_64} \code{SMP} microkernel, isolated Ring-3 core servers (\code{init}, \code{drv}, \code{blk}, \code{vfs}, \code{net}, \code{posix}, \code{svc}, plus optional \code{nicdrv}), freestanding \code{libc}/\code{libm}, sovereign \code{XCU} userland and \code{/bin/svcctl}, software \code{RAM} \code{EDAC}, and $(V, K, S)$ redundancy groups. \\
         \nessus & Sovereign EDA / FPGA & Native C++23 \code{VHDL}-to-bitstream toolchain (\code{lint} $\to$ \code{simulate} $\to$ \code{synthesise} $\to$ \code{pnr} $\to$ \code{bitgen}) targeting open-verified hardware safety voters and watchdogs. \\
         \bottomrule
     \end{tabularx}
@@ -41,10 +41,10 @@ recorded in \code{verification/tcb\_assumptions.md}.
             {\textbf{Human Intent \& \code{SysML v2} Models}\\[-1pt]{\scriptsize\color{victSlate}\code{models/sysml/} \textbullet\ \code{@NormativeRef} \textbullet\ \code{ModuleDagSpec}}};
 
         \node[box,fill=victTintTeal,draw=victTeal] (user) at (0,3.8)
-            {\textbf{Ring-3 Sovereign Userland \& \code{libc}}\\[-1pt]{\scriptsize\color{victSlate}\code{/bin/sh}, 89 \code{XCU} utilities, \code{libc.a}/\code{libm.a}/\code{libc.so}, \code{ld-victorios.so}}};
+            {\textbf{Ring-3 Sovereign Userland \& \code{libc}}\\[-1pt]{\scriptsize\color{victSlate}\code{/bin/sh}, 89 \code{XCU} utilities, \code{/bin/svcctl}, \code{libc.a}/\code{libm.a}/\code{libc.so}, \code{ld-victorios.so}}};
 
         \node[box,fill=white] (srv) at (0,2.4)
-            {\textbf{Isolated Ring-3 System Servers (PIE, RELRO-sealed)}\\[-1pt]{\scriptsize\color{victSlate}\code{init} \textbullet\ \code{drv} \textbullet\ \code{blk} \textbullet\ \code{vfs} \textbullet\ \code{net} \textbullet\ \code{posix} \textbullet\ $(V,K,S)$ failover \& voting}};
+            {\textbf{Isolated Ring-3 System Servers (PIE, RELRO-sealed)}\\[-1pt]{\scriptsize\color{victSlate}\code{init} \textbullet\ \code{drv} \textbullet\ \code{blk} \textbullet\ \code{vfs} \textbullet\ \code{net}/\code{nicdrv} \textbullet\ \code{posix} \textbullet\ \code{svc} \textbullet\ $(V,K,S)$ failover \& voting}};
 
         \node[box,fill=victNavy,text=white] (kern) at (0,1.0)
             {\textbf{\victorios\ Ring-0 Microkernel (\code{3.0 MB} \code{kernel.elf})}\\[-1pt]{\scriptsize\color{victLight}\code{W\^{}X}, \code{SMEP}, \code{SMAP}, \code{PCID}, \code{VT-d}, \code{EDAC}, \code{RedundancyInfo}}};

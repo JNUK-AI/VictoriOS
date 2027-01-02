@@ -1,4 +1,5 @@
 #include "PosixInternal.hpp"
+#include "PosixSvcBridgeOps.hpp"
 
 /// @brief Format a `/proc` directory path for `ProcDir` descriptor handles.
 /// @satisfies VICTORIOS-SRV-POSIX-001-52
@@ -22,7 +23,8 @@ bool isProcTargetValid(victorios::sys::ProcPathKind kind, int32_t pid, int32_t f
     if (kind == victorios::sys::ProcPathKind::None)
         return false;
     if ((kind == victorios::sys::ProcPathKind::Edac) || (kind == victorios::sys::ProcPathKind::Redundancy)
-        || (kind == victorios::sys::ProcPathKind::EdacBadRam) || (kind == victorios::sys::ProcPathKind::Ras)) {
+        || (kind == victorios::sys::ProcPathKind::EdacBadRam) || (kind == victorios::sys::ProcPathKind::Ras)
+        || (kind == victorios::sys::ProcPathKind::Services)) {
         return true;
     }
     if (kind >= victorios::sys::ProcPathKind::PidDir) {
@@ -190,6 +192,8 @@ static size_t renderGlobalProcFile(victorios::sys::ProcPathKind kind, const Proc
         return renderEdacBadRamProcFile(out, cap);
     case victorios::sys::ProcPathKind::Ras:
         return renderRasProcFile(out, cap);
+    case victorios::sys::ProcPathKind::Services:
+        return renderServicesProcFile(out, cap);
     default:
         return 0U;
     }
@@ -689,6 +693,7 @@ static void handleSetWallClock(RequestContext& ctx) noexcept
 /// @satisfies VICTORIOS-SRV-POSIX-001-52
 static void handleShutdown(RequestContext& ctx) noexcept
 {
+    shutdownSvcServer();
     PosixServerState& st = posixState();
     victorios::ipc::IpcMessage iReq {};
     victorios::ipc::IpcMessage iRep {};
